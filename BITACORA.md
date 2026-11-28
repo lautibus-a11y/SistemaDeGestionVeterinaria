@@ -1,0 +1,123 @@
+# Bitácora de Cambios Seguros
+
+## Cambio 2026-11-28 (7): Traducción completa de estados y etiquetas de UI al español
+
+### Alcance e Impacto
+- `apps/web/src/shared/labels.ts`: Diccionarios centralizados de traducción al español para estados de turnos, estados de ventas, métodos de pago, movimientos de caja/stock, origen de peso y roles.
+- `apps/web/src/modules/{dashboard,veterinary,inventory,sales,cash,admin}` y `Layout.tsx`: Renderizado en español preservando los valores canónicos de la API.
+
+### Análisis de riesgos y mitigaciones
+
+| Riesgo identificado | Probabilidad | Impacto | Nivel | Mitigación |
+|---|---:|---:|---|---|
+| Alterar valores enviados al backend | 1 | 4 | 4 - Bajo | Traducción aplicada únicamente en capa de presentación (`labelOf(...)`) sin tocar `value` de selects ni payloads |
+
+**Riesgo residual:** Muy bajo.
+**Plan de recuperación:** Revertir `labels.ts` y las referencias en las vistas desde Git.
+
+---
+
+## Cambio 2026-11-28 (6): Stock Inicial al crear producto y acceso rápido `+ Stock`
+
+### Alcance e Impacto
+- `apps/api/src/modules/inventory/presentation/inventory.routes.ts` y `inventory.service.ts`: Campo opcional `initialStock` al crear un producto, inicializando `stock-state.json` y registrando el `StockMovement` tipo `IN`.
+- `apps/web/src/modules/inventory/InventoryPage.tsx`: Campo **Stock Inicial** en "Nuevo Producto", etiqueta aclaratoria **Stock Mínimo (alerta)** y botón rápido `+ Stock` por producto.
+
+### Análisis de riesgos y mitigaciones
+
+| Riesgo identificado | Probabilidad | Impacto | Nivel | Mitigación |
+|---|---:|---:|---|---|
+| Incompatibilidad con clientes/tests que no envían `initialStock` | 1 | 3 | 3 - Bajo | `initialStock` es opcional y por defecto `0` |
+| Stock inicial sin trazabilidad en historial | 1 | 4 | 4 - Bajo | Registro automático de `StockMovement` tipo `IN` |
+
+**Riesgo residual:** Muy bajo.
+**Plan de recuperación:** Revertir los archivos modificados desde Git.
+
+---
+
+## Cambio 2026-11-28 (5): SKU opcional en API y removido de la UI de Inventario
+
+### Alcance e Impacto
+- `apps/api/src/modules/inventory/presentation/inventory.routes.ts`: `productSchema.sku` pasa a ser opcional.
+- `apps/api/src/modules/inventory/application/inventory.service.ts`: `createProduct` genera automáticamente un código interno (`PRD-...`) cuando no se envía `sku`, preservando compatibilidad con datos históricos y pruebas existentes.
+- `apps/web/src/modules/inventory/InventoryPage.tsx`: Se quitó el campo `SKU` del modal de producto y la columna `SKU` de la tabla de catálogo.
+
+### Análisis de riesgos y mitigaciones
+
+| Riesgo identificado | Probabilidad | Impacto | Nivel | Mitigación |
+|---|---:|---:|---|---|
+| Incompatibilidad con productos existentes o pruebas (`VAC-01`, `ALI-01`) | 1 | 4 | 4 - Bajo | `sku` se mantiene en `Product` y es opcional en la API con autogeneración interna |
+| Regresión de tipos o variables sin uso en UI | 1 | 3 | 3 - Bajo | Limpieza de estado `sku` y verificación con `typecheck`, `lint`, `test` y `build` |
+
+**Riesgo residual:** Muy bajo.
+**Plan de recuperación:** Revertir los 3 archivos modificados desde Git.
+
+---
+
+## Cambio 2026-11-28 (4): Simplificación de pestaña Inventario y Stock
+
+### Alcance e Impacto
+- `apps/web/src/modules/inventory/InventoryPage.tsx`: Se quitaron las pestañas, botones y modales de **Compras** y **Proveedores**, manteniendo **Catálogo**, **Categorías** y **Movimientos**. Sin cambios en el backend (`apps/api`) ni en los datos persistidos en R2.
+
+### Análisis de riesgos y mitigaciones
+
+| Riesgo identificado | Probabilidad | Impacto | Nivel | Mitigación |
+|---|---:|---:|---|---|
+| Variables/estados sin uso al remover secciones | 2 | 2 | 4 - Bajo | Limpieza de estados/handlers no utilizados y verificación con `tsc` y `eslint` |
+| Pérdida de compatibilidad con backend | 1 | 1 | 1 - Bajo | Contratos y endpoints de inventario intactos |
+
+**Riesgo residual:** Muy bajo.
+**Plan de recuperación:** Restaurar `InventoryPage.tsx` desde Git si se requiere volver a habilitar Compras y Proveedores en la UI.
+
+---
+
+## Cambio 2026-11-28 (3): Deshabilitación temporal de login para pruebas locales (`DISABLE_AUTH`)
+
+### Alcance e Impacto
+- `apps/api/wrangler.toml`: Variable `DISABLE_AUTH = "true"` en `[vars]`.
+- `apps/api/src/shared/env.ts` y `apps/api/src/app.ts`: Cuando `DISABLE_AUTH === "true"` y no hay token Bearer, se asigna el contexto `local-admin`.
+- `apps/api/src/modules/administration/presentation/admin.routes.ts`: `/api/auth/status` informa `authDisabled`.
+- `apps/web/src/shared/auth-context.tsx`: Si `authDisabled === true`, omite la pantalla de login.
+
+### Análisis de riesgos y mitigaciones
+
+| Riesgo identificado | Probabilidad | Impacto | Nivel | Mitigación |
+|---|---:|---:|---|---|
+| Despliegue accidental a producción sin autenticación | 3 | 5 | 15 - Alto | Aislado tras `DISABLE_AUTH = "true"` en `wrangler.toml`; debe cambiarse a `"false"` o eliminarse antes de producción |
+| Regresión de pruebas de seguridad existentes | 1 | 4 | 4 - Bajo | Los tests de integración no activan `DISABLE_AUTH` y siguen validando `401 Unauthorized` y JWT |
+
+**Riesgo residual:** Alto si se publica en internet con `DISABLE_AUTH = "true"`. Solo apto para `localhost`.
+**Plan de recuperación:** Cambiar `DISABLE_AUTH = "false"` o eliminar esa línea en `apps/api/wrangler.toml`.
+
+---
+
+## Cambio 2026-11-28 (2): Completitud de lógica de negocio en la SPA (`apps/web`)
+
+### Alcance e Impacto
+- `apps/web/src/shared/api-client.ts`: Helper `apiFetchBlob` para descarga autenticada de adjuntos clínicos privados desde R2.
+- `apps/web/src/modules/veterinary/VeterinaryPage.tsx`: Edición de clientes/mascotas, ficha clínica completa (consultas, tratamientos, vacunas, desparasitaciones, peso, procedimientos, adjuntos) y cambio de estado de turnos.
+- `apps/web/src/modules/inventory/InventoryPage.tsx`: Edición de productos, alta de proveedores, registro de compras con lotes/vencimientos e historial de movimientos.
+- `apps/web/src/modules/sales/SalesPage.tsx`: Carrito multi-ítem, pagos parciales/combinados, cobro de cuentas pendientes, anulación con motivo y boleta descargable.
+- `apps/web/src/modules/cash/CashPage.tsx`: Historial de cierres de caja y reporte económico mensual.
+- `apps/web/src/modules/admin/AdminPage.tsx`: Activación/desactivación de usuarios, visor de roles, configuración general de la clínica y visor de auditoría.
+
+### Análisis de riesgos y mitigaciones
+
+| Riesgo identificado | Probabilidad | Impacto | Nivel | Mitigación |
+|---|---:|---:|---|---|
+| Desincronización de tipos entre respuestas API y vistas SPA | 2 | 3 | 6 - Moderado | Validación estricta `tsc --noEmit` en todo el monorepo |
+| Errores en formularios dentro de modales sin feedback visible | 2 | 2 | 4 - Bajo | Bloque `.alert-error` renderizado dentro de cada modal |
+| Exposición de archivos clínicos privados sin autorización | 1 | 5 | 5 - Moderado | Descarga mediante `fetch` con cabecera `Authorization: Bearer` vía `apiFetchBlob` |
+| Regresión en build o pruebas existentes | 1 | 3 | 3 - Bajo | Ejecución de `typecheck`, `lint`, `test` y `build` |
+
+**Riesgo residual:** Bajo.
+**Plan de recuperación:** Revertir archivos en `apps/web/src/` vía Git sin afectar datos persistidos en R2.
+**Limitaciones del análisis:** Verificado mediante compilación, linter y pruebas de integración del backend; la interacción completa en navegador se valida en ejecución local (`npm run dev:api` + `npm run dev:web`).
+
+---
+
+## Cambio 2026-11-28 (1): Orden de tabs en Clínica y visualización/descarga de boleta en Ventas
+
+### Alcance e Impacto
+- `apps/web/src/modules/veterinary/VeterinaryPage.tsx`: Reordenamiento de tabs (`Clientes`, `Pacientes`, `Agenda`) y tab inicial `clients`. Sin impacto en API ni persistencia.
+- `apps/web/src/modules/sales/SalesPage.tsx`: Visualización completa de `InternalReceipt`, descarga local en HTML (`Blob`) e impresión/PDF (`window.print()`). Sin cambios en contratos backend ni almacenamiento R2.
