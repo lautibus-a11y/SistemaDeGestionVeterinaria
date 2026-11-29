@@ -1,5 +1,28 @@
 # Bitácora de Cambios Seguros
 
+## Cambio 2026-11-29 (9): Panel persistente de ventas, optimización R2, consulta automática y soft delete
+
+### Alcance e Impacto
+- `apps/api/src/shared/wal.ts`, `r2-veterinary.repository.ts`, `sales.service.ts`, `inventory.service.ts`: Paralelización de lecturas y escrituras independientes en R2 (`Promise.all`) y reducción de round-trips intermedios en WAL, disminuyendo la latencia en creación/venta.
+- `apps/api/src/modules/veterinary/`: Registro automático e idempotente de `Consultation` al confirmar llegada del turno (`appointmentId`), edición/completado de consulta (`PATCH /pets/:id/consultations/:consultationId`), y eliminación lógica segura (`DELETE /clients/:id`, `DELETE /pets/:id`) validando dependencias.
+- `apps/api/src/modules/inventory/`: Eliminación lógica segura (`DELETE /categories/:id`, `DELETE /products/:id`) validando productos asociados o stock > 0.
+- `apps/api/src/modules/sales/`: Asociación opcional de `petId` y `petName` en `Sale` e `InternalReceipt`.
+- `apps/web/src/shared/sales-draft-context.tsx` y `PersistentSalePanel.tsx`: Panel persistente de ventas (minimizable/restaurable entre rutas) con buscador dinámico de clientes y selector de paciente.
+- `apps/web/src/modules/veterinary/VeterinaryPage.tsx`: Iconos SVG (`IconUser`, `IconDog`, `IconCalendar`) sin contadores en pestañas, botones de eliminación segura y completado de consultas.
+
+### Análisis de riesgos y mitigaciones
+
+| Riesgo identificado | Probabilidad | Impacto | Nivel | Mitigación |
+|---|---:|---:|---|---|
+| Eliminación de cliente/categoría/producto con dependencias activas | 2 | 5 | 10 - Alto | Validación explícita en backend (`409 Conflict`) + confirmación en UI + soft delete |
+| Consultas duplicadas al confirmar turno | 2 | 4 | 8 - Moderado | Verificación idempotente por `appointmentId` antes de insertar |
+| Pérdida de estado de venta al navegar | 2 | 3 | 6 - Moderado | Estado elevado a `SalesDraftProvider` en raíz de la App |
+
+**Riesgo residual:** Bajo.
+**Plan de recuperación:** Revertir el commit vía Git; los datos históricos en R2 son 100% compatibles.
+
+---
+
 ## Cambio 2026-11-29 (8): Calendario, ficha extendida de pacientes, categorías navegables y POS multi-concepto
 
 ### Alcance e Impacto

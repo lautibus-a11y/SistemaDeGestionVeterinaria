@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { ProductUnit } from '@vet/shared';
-import { IconAlert, IconBox, IconPlus, PageHeader } from '../../components/Icons.js';
+import { IconAlert, IconBox, IconPlus, IconTrash, PageHeader } from '../../components/Icons.js';
 import { Modal, SearchInput } from '../../components/ui.js';
 import { ApiClientError, apiRequest, newIdempotencyKey } from '../../shared/api-client.js';
 import { labelOf, STOCK_MOVEMENT_LABEL } from '../../shared/labels.js';
@@ -231,6 +231,33 @@ export function InventoryPage() {
     });
   };
 
+  const handleDeleteProduct = async (p: ProductItem) => {
+    if (!window.confirm(`¿Eliminar el producto "${p.name}"?`)) return;
+    setError(null);
+    setMessage(null);
+    try {
+      await apiRequest(`/api/inventory/products/${p.id}`, { method: 'DELETE' });
+      setProducts((prev) => prev.filter((item) => item.id !== p.id));
+      setMessage(`Producto "${p.name}" eliminado.`);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'No se pudo eliminar el producto.');
+    }
+  };
+
+  const handleDeleteCategory = async (c: { id: string; name: string }) => {
+    if (!window.confirm(`¿Eliminar la categoría "${c.name}"?`)) return;
+    setError(null);
+    setMessage(null);
+    try {
+      await apiRequest(`/api/inventory/categories/${c.id}`, { method: 'DELETE' });
+      setCategories((prev) => prev.filter((item) => item.id !== c.id));
+      if (selectedCategoryId === c.id) setSelectedCategoryId(null);
+      setMessage(`Categoría "${c.name}" eliminada.`);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'No se pudo eliminar la categoría.');
+    }
+  };
+
   return (
     <div>
       <PageHeader
@@ -381,6 +408,15 @@ export function InventoryPage() {
                         >
                           Editar
                         </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          style={{ color: 'var(--danger)' }}
+                          aria-label={`Eliminar ${p.name}`}
+                          onClick={() => handleDeleteProduct(p)}
+                        >
+                          <IconTrash size={15} />
+                        </button>
                       </td>
                     </tr>
                   ))}
@@ -400,21 +436,36 @@ export function InventoryPage() {
               {categories.map((c) => {
                 const count = products.filter((p) => p.categoryId === c.id).length;
                 return (
-                  <button
+                  <div
                     key={c.id}
-                    type="button"
                     className="card card-interactive"
-                    onClick={() => setSelectedCategoryId(c.id)}
-                    style={{ textAlign: 'left', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+                    style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}
                   >
-                    <div>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedCategoryId(c.id)}
+                      style={{ textAlign: 'left', cursor: 'pointer', background: 'none', border: 'none', flex: 1, padding: 0 }}
+                    >
                       <div style={{ fontWeight: 700, fontSize: '1rem' }}>{c.name}</div>
                       <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: 2 }}>
                         {count} {count === 1 ? 'producto' : 'productos'}
                       </div>
+                    </button>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSelectedCategoryId(c.id)}>
+                        Ver →
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        style={{ color: 'var(--danger)' }}
+                        aria-label={`Eliminar ${c.name}`}
+                        onClick={() => handleDeleteCategory(c)}
+                      >
+                        <IconTrash size={15} />
+                      </button>
                     </div>
-                    <span className="badge badge-primary">Ver →</span>
-                  </button>
+                  </div>
                 );
               })}
             </div>

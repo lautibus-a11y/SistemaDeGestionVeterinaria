@@ -65,8 +65,12 @@ export function createApiApp(deps: AppDependencies): Hono<AppEnv> {
     const adminService = new AdminService(adminRepo, jwtSecret);
     const recordAudit = adminService.recordAudit.bind(adminService);
 
+    const salesRepo = new R2SalesRepository(storage);
     const vetRepo = new R2VeterinaryRepository(storage);
-    const vetService = new VeterinaryService(vetRepo, recordAudit);
+    const vetService = new VeterinaryService(vetRepo, recordAudit, async (clientId) => {
+      const receivables = await salesRepo.getReceivables();
+      return receivables[clientId]?.totalDebt ?? 0;
+    });
 
     const invRepo = new R2InventoryRepository(storage);
     const invService = new InventoryService(
@@ -85,7 +89,6 @@ export function createApiApp(deps: AppDependencies): Hono<AppEnv> {
     const cashRepo = new R2CashRepository(storage);
     const cashService = new CashService(cashRepo, coordinator, recordAudit);
 
-    const salesRepo = new R2SalesRepository(storage);
     const salesService = new SalesService(
       salesRepo,
       storage,

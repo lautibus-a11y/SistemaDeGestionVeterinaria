@@ -81,6 +81,11 @@ export function createInventoryRoutes(
     return c.json({ category }, 201);
   });
 
+  app.delete('/categories/:id', requirePermission(PERMISSIONS.INVENTORY_WRITE), async (c) => {
+    await getService(c).deleteCategory(c.get('authUser')!, c.req.param('id'));
+    return c.json({ ok: true });
+  });
+
   app.post('/suppliers', requirePermission(PERMISSIONS.INVENTORY_WRITE), async (c) => {
     const body = await parseJsonBody(c, supplierSchema);
     const supplier = await getService(c).createSupplier(c.get('authUser')!, {
@@ -103,6 +108,11 @@ export function createInventoryRoutes(
     );
     const product = await getService(c).updateProduct(c.get('authUser')!, c.req.param('id'), body);
     return c.json({ product });
+  });
+
+  app.delete('/products/:id', requirePermission(PERMISSIONS.INVENTORY_WRITE), async (c) => {
+    await getService(c).deleteProduct(c.get('authUser')!, c.req.param('id'));
+    return c.json({ ok: true });
   });
 
   app.get('/purchases', requirePermission(PERMISSIONS.INVENTORY_READ), async (c) => {

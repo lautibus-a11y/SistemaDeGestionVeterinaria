@@ -8,6 +8,7 @@ import { InventoryPage } from './modules/inventory/InventoryPage.js';
 import { SalesPage } from './modules/sales/SalesPage.js';
 import { VeterinaryPage } from './modules/veterinary/VeterinaryPage.js';
 import { AuthProvider, useAuth } from './shared/auth-context.js';
+import { SalesDraftProvider } from './shared/sales-draft-context.js';
 
 function AppRoutes() {
   const { user, loading } = useAuth();
@@ -41,7 +42,9 @@ export function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
-        <AppRoutes />
+        <SalesDraftProvider>
+          <AppRoutes />
+        </SalesDraftProvider>
       </AuthProvider>
     </BrowserRouter>
   );

@@ -138,6 +138,11 @@ export function createVeterinaryRoutes(
     return c.json({ client });
   });
 
+  app.delete('/clients/:id', requirePermission(PERMISSIONS.VET_CLIENTS_WRITE), async (c) => {
+    await getService(c).deleteClient(c.get('authUser')!, c.req.param('id'));
+    return c.json({ ok: true });
+  });
+
   app.get('/pets', requirePermission(PERMISSIONS.VET_READ), async (c) => {
     const pets = await getService(c).searchPets(c.req.query('q'), c.req.query('clientId'));
     return c.json({ pets });
@@ -153,6 +158,11 @@ export function createVeterinaryRoutes(
     const body = await parseJsonBody(c, petSchema.partial().extend({ isActive: z.boolean().optional() }));
     const pet = await getService(c).updatePet(c.get('authUser')!, c.req.param('id'), body);
     return c.json({ pet });
+  });
+
+  app.delete('/pets/:id', requirePermission(PERMISSIONS.VET_PETS_WRITE), async (c) => {
+    await getService(c).deletePet(c.get('authUser')!, c.req.param('id'));
+    return c.json({ ok: true });
   });
 
   app.post('/pets/:id/photo', requirePermission(PERMISSIONS.VET_PETS_WRITE), async (c) => {
@@ -202,6 +212,21 @@ export function createVeterinaryRoutes(
       body
     );
     return c.json({ consultation }, 201);
+  });
+
+  app.patch('/pets/:id/consultations/:consultationId', requirePermission(PERMISSIONS.VET_CLINICAL_WRITE), async (c) => {
+    const body = await parseJsonBody(
+      c,
+      consultationSchema.partial().extend({ year: z.string().regex(/^\d{4}$/).optional() })
+    );
+    const consultation = await getService(c).updateConsultation(
+      c.get('authUser')!,
+      c.req.param('id'),
+      body.year ?? currentYear(),
+      c.req.param('consultationId'),
+      body
+    );
+    return c.json({ consultation });
   });
 
   app.post('/pets/:id/treatments', requirePermission(PERMISSIONS.VET_CLINICAL_WRITE), async (c) => {
@@ -312,13 +337,13 @@ export function createVeterinaryRoutes(
 
   app.patch('/appointments/:id', requirePermission(PERMISSIONS.VET_APPOINTMENTS_WRITE), async (c) => {
     const body = await parseJsonBody(c, appointmentPatchSchema);
-    const appointment = await getService(c).updateAppointment(
+    const result = await getService(c).updateAppointment(
       c.get('authUser')!,
       body.month,
       c.req.param('id'),
       body
     );
-    return c.json({ appointment });
+    return c.json(result);
   });
 
   return app;

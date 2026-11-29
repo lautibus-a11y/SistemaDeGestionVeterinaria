@@ -12,6 +12,7 @@ import {
 } from '../components/Icons.js';
 import { useAuth } from '../shared/auth-context.js';
 import { labelOf, ROLE_LABEL } from '../shared/labels.js';
+import { PersistentSalePanel } from '../modules/sales/PersistentSalePanel.js';
 import styles from './Layout.module.css';
 
 interface NavItem {
@@ -155,6 +156,8 @@ export function Layout() {
           <Outlet />
         </main>
       </div>
+
+      <PersistentSalePanel />
 
       <nav className={styles.bottomNav} aria-label="Navegación móvil">
         {navItems.slice(0, 5).map((item) => (

@@ -79,11 +79,11 @@ export async function runWithWal<TContext, TResult>(
       await step.execute(options.context);
       completedSteps.push(step);
       wal.stepsCompleted.push(step.name);
-      wal.updatedAt = nowIso();
-      await storage.putJson(walKey, wal);
     }
 
     const result = options.buildResult(options.context);
+    wal.status = 'COMMITTED';
+    wal.updatedAt = nowIso();
 
     if (idemStorageKey) {
       const idemEntry: IdempotencyEntry<TResult> = {
@@ -92,12 +92,13 @@ export async function runWithWal<TContext, TResult>(
         response: result,
         createdAt: nowIso(),
       };
-      await storage.putJson(idemStorageKey, idemEntry);
+      await Promise.all([
+        storage.putJson(idemStorageKey, idemEntry),
+        storage.putJson(walKey, wal),
+      ]);
+    } else {
+      await storage.putJson(walKey, wal);
     }
-
-    wal.status = 'COMMITTED';
-    wal.updatedAt = nowIso();
-    await storage.putJson(walKey, wal);
 
     return result;
   } catch (err) {

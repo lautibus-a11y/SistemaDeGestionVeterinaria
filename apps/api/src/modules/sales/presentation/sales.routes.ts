@@ -15,6 +15,8 @@ const paymentSchema = z.object({
 const createSaleSchema = z.object({
   clientId: z.string().optional(),
   clientName: z.string().max(120).optional(),
+  petId: z.string().optional(),
+  petName: z.string().max(120).optional(),
   items: z
     .array(
       z.object({

@@ -35,13 +35,15 @@ export class InventoryService {
   async getCatalogWithStock() {
     const [catalog, stock] = await Promise.all([this.repo.getCatalog(), this.repo.getStockState()]);
     return {
-      categories: catalog.categories,
-      suppliers: catalog.suppliers,
-      products: catalog.products.map((p) => ({
-        ...p,
-        stock: stock[p.id]?.totalQuantity ?? 0,
-        lots: stock[p.id]?.lots ?? [],
-      })),
+      categories: catalog.categories.filter((c) => c.isActive !== false),
+      suppliers: catalog.suppliers.filter((s) => s.isActive !== false),
+      products: catalog.products
+        .filter((p) => p.isActive !== false)
+        .map((p) => ({
+          ...p,
+          stock: stock[p.id]?.totalQuantity ?? 0,
+          lots: stock[p.id]?.lots ?? [],
+        })),
     };
   }
 
@@ -201,6 +203,70 @@ export class InventoryService {
     catalog.products[idx] = updated;
     await this.repo.saveCatalog(catalog);
     return updated;
+  }
+
+  async deleteCategory(actor: AuthUserContext, categoryId: string): Promise<void> {
+    const catalog = await this.repo.getCatalog();
+    const idx = catalog.categories.findIndex((c) => c.id === categoryId && c.isActive !== false);
+    if (idx === -1) throw AppError.notFound('Categoría no encontrada.');
+
+    const hasProducts = catalog.products.some(
+      (p) => p.isActive !== false && p.categoryId === categoryId
+    );
+    if (hasProducts) {
+      throw AppError.conflict(
+        'No se puede eliminar la categoría porque tiene productos activos asociados.'
+      );
+    }
+
+    const now = nowIso();
+    catalog.categories[idx] = {
+      ...catalog.categories[idx]!,
+      isActive: false,
+      deletedAt: now,
+      updatedAt: now,
+      version: catalog.categories[idx]!.version + 1,
+    };
+    await this.repo.saveCatalog(catalog);
+    await this.recordAudit({
+      userId: actor.userId,
+      username: actor.username,
+      action: 'DELETE_CATEGORY',
+      module: 'inventory',
+      entityType: 'Category',
+      entityId: categoryId,
+    });
+  }
+
+  async deleteProduct(actor: AuthUserContext, productId: string): Promise<void> {
+    const [catalog, stock] = await Promise.all([this.repo.getCatalog(), this.repo.getStockState()]);
+    const idx = catalog.products.findIndex((p) => p.id === productId && p.isActive !== false);
+    if (idx === -1) throw AppError.notFound('Producto no encontrado.');
+
+    const currentStock = stock[productId]?.totalQuantity ?? 0;
+    if (currentStock > 0) {
+      throw AppError.conflict(
+        `No se puede eliminar "${catalog.products[idx]!.name}" porque tiene ${currentStock} unidades en stock. Ajustá el stock a 0 primero.`
+      );
+    }
+
+    const now = nowIso();
+    catalog.products[idx] = {
+      ...catalog.products[idx]!,
+      isActive: false,
+      deletedAt: now,
+      updatedAt: now,
+      version: catalog.products[idx]!.version + 1,
+    };
+    await this.repo.saveCatalog(catalog);
+    await this.recordAudit({
+      userId: actor.userId,
+      username: actor.username,
+      action: 'DELETE_PRODUCT',
+      module: 'inventory',
+      entityType: 'Product',
+      entityId: productId,
+    });
   }
 
   async registerPurchase(
@@ -517,10 +583,11 @@ export class InventoryService {
       });
     }
 
-    await this.repo.saveStockState(stockState);
+    const writes: Promise<unknown>[] = [this.repo.saveStockState(stockState)];
     if (movements.length > 0) {
-      await this.repo.appendMovements(currentYearMonth(now), movements);
+      writes.push(this.repo.appendMovements(currentYearMonth(now), movements));
     }
+    await Promise.all(writes);
     return details;
   }
 

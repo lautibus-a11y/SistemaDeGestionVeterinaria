@@ -27,31 +27,33 @@ export class R2VeterinaryRepository implements VeterinaryRepositoryPort {
   }
 
   async saveClient(client: Client): Promise<void> {
-    await updateJsonWithOcc<Client>(
-      this.storage,
-      `data/veterinary/clients/${client.id}.json`,
-      () => client,
-      () => client
-    );
-    await updateJsonWithOcc<ClientIndexEntry[]>(
-      this.storage,
-      CLIENTS_INDEX_KEY,
-      () => [],
-      (list) => {
-        const entry: ClientIndexEntry = {
-          id: client.id,
-          fullName: client.fullName,
-          phone: client.phone,
-          documentNumber: client.documentNumber,
-          isActive: client.isActive,
-        };
-        const idx = list.findIndex((c) => c.id === client.id);
-        if (idx === -1) return [...list, entry];
-        const copy = [...list];
-        copy[idx] = entry;
-        return copy;
-      }
-    );
+    await Promise.all([
+      updateJsonWithOcc<Client>(
+        this.storage,
+        `data/veterinary/clients/${client.id}.json`,
+        () => client,
+        () => client
+      ),
+      updateJsonWithOcc<ClientIndexEntry[]>(
+        this.storage,
+        CLIENTS_INDEX_KEY,
+        () => [],
+        (list) => {
+          const entry: ClientIndexEntry = {
+            id: client.id,
+            fullName: client.fullName,
+            phone: client.phone,
+            documentNumber: client.documentNumber,
+            isActive: client.isActive,
+          };
+          const idx = list.findIndex((c) => c.id === client.id);
+          if (idx === -1) return [...list, entry];
+          const copy = [...list];
+          copy[idx] = entry;
+          return copy;
+        }
+      ),
+    ]);
   }
 
   async listPetIndex(): Promise<PetIndexEntry[]> {
@@ -65,35 +67,37 @@ export class R2VeterinaryRepository implements VeterinaryRepositoryPort {
   }
 
   async savePetBundle(bundle: PetSheetBundle): Promise<void> {
-    await updateJsonWithOcc<PetSheetBundle>(
-      this.storage,
-      `data/veterinary/pets/${bundle.pet.id}.json`,
-      () => bundle,
-      () => bundle
-    );
-    await updateJsonWithOcc<PetIndexEntry[]>(
-      this.storage,
-      PETS_INDEX_KEY,
-      () => [],
-      (list) => {
-        const entry: PetIndexEntry = {
-          id: bundle.pet.id,
-          name: bundle.pet.name,
-          species: bundle.pet.species,
-          breed: bundle.pet.breed,
-          estimatedAgeMonths: bundle.pet.estimatedAgeMonths,
-          lastWeightKg: bundle.weights[0]?.weightKg,
-          photoKey: bundle.pet.photoKey,
-          clientIds: bundle.pet.clientIds,
-          isActive: bundle.pet.isActive,
-        };
-        const idx = list.findIndex((p) => p.id === bundle.pet.id);
-        if (idx === -1) return [...list, entry];
-        const copy = [...list];
-        copy[idx] = entry;
-        return copy;
-      }
-    );
+    await Promise.all([
+      updateJsonWithOcc<PetSheetBundle>(
+        this.storage,
+        `data/veterinary/pets/${bundle.pet.id}.json`,
+        () => bundle,
+        () => bundle
+      ),
+      updateJsonWithOcc<PetIndexEntry[]>(
+        this.storage,
+        PETS_INDEX_KEY,
+        () => [],
+        (list) => {
+          const entry: PetIndexEntry = {
+            id: bundle.pet.id,
+            name: bundle.pet.name,
+            species: bundle.pet.species,
+            breed: bundle.pet.breed,
+            estimatedAgeMonths: bundle.pet.estimatedAgeMonths,
+            lastWeightKg: bundle.weights[0]?.weightKg,
+            photoKey: bundle.pet.photoKey,
+            clientIds: bundle.pet.clientIds,
+            isActive: bundle.pet.isActive,
+          };
+          const idx = list.findIndex((p) => p.id === bundle.pet.id);
+          if (idx === -1) return [...list, entry];
+          const copy = [...list];
+          copy[idx] = entry;
+          return copy;
+        }
+      ),
+    ]);
   }
 
   async getYearlyClinical(petId: string, year = currentYear()): Promise<YearlyClinicalRecord> {

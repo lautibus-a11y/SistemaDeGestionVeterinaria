@@ -31,6 +31,8 @@ export interface Sale extends BaseEntity {
   receiptNumber: string;
   clientId?: string;
   clientName?: string;
+  petId?: string;
+  petName?: string;
   items: SaleItem[];
   payments: SalePayment[];
   subtotal: number;
@@ -60,6 +62,7 @@ export interface InternalReceipt {
   issuedAt: string;
   clinicName: string;
   clientName?: string;
+  petName?: string;
   items: SaleItem[];
   payments: SalePayment[];
   subtotal: number;

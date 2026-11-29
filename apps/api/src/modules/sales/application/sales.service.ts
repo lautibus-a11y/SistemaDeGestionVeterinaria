@@ -39,6 +39,8 @@ export class SalesService {
     input: {
       clientId?: string;
       clientName?: string;
+      petId?: string;
+      petName?: string;
       items: {
         itemType: SaleItemType;
         referenceId?: string;
@@ -73,9 +75,11 @@ export class SalesService {
 
       const now = nowIso();
       const saleId = generateId();
-      const receiptNumber = await this.repo.nextReceiptNumber();
       const yearMonth = currentYearMonth(now);
-      const clinicName = await this.getClinicName();
+      const [receiptNumber, clinicName] = await Promise.all([
+        this.repo.nextReceiptNumber(),
+        this.getClinicName(),
+      ]);
 
       const productTotals = new Map<string, number>();
       for (const item of items) {
@@ -177,6 +181,8 @@ export class SalesService {
                 receiptNumber: c.receiptNumber,
                 clientId: input.clientId,
                 clientName: input.clientName,
+                petId: input.petId,
+                petName: input.petName,
                 items,
                 payments,
                 subtotal,
@@ -199,6 +205,7 @@ export class SalesService {
                 issuedAt: now,
                 clinicName,
                 clientName: input.clientName,
+                petName: input.petName,
                 items,
                 payments,
                 subtotal,
@@ -211,8 +218,10 @@ export class SalesService {
 
               const sales = await this.repo.listSales(c.yearMonth);
               sales.unshift(sale);
-              await this.repo.saveSales(c.yearMonth, sales);
-              await this.repo.saveReceipt(receipt);
+              const persistPromises: Promise<unknown>[] = [
+                this.repo.saveSales(c.yearMonth, sales),
+                this.repo.saveReceipt(receipt),
+              ];
 
               if (balanceDue > 0 && input.clientId) {
                 const receivables = await this.repo.getReceivables();
@@ -227,8 +236,10 @@ export class SalesService {
                 current.openSaleIds.push(sale.id);
                 current.updatedAt = now;
                 receivables[input.clientId] = current;
-                await this.repo.saveReceivables(receivables);
+                persistPromises.push(this.repo.saveReceivables(receivables));
               }
+
+              await Promise.all(persistPromises);
 
               c.sale = sale;
               c.receipt = receipt;

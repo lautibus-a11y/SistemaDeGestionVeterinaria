@@ -1,10 +1,19 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { AppointmentStatus, PetSpecies } from '@vet/shared';
 import { CalendarGrid, shiftYearMonth } from '../../components/CalendarGrid.js';
-import { IconCalendar, IconPaw, IconPlus, PageHeader } from '../../components/Icons.js';
+import {
+  IconCalendar,
+  IconDog,
+  IconPaw,
+  IconPlus,
+  IconTrash,
+  IconUser,
+  PageHeader,
+} from '../../components/Icons.js';
 import { PetAvatar } from '../../components/PetAvatar.js';
 import { Modal, SearchInput } from '../../components/ui.js';
 import { ApiClientError, apiFetchBlob, apiRequest } from '../../shared/api-client.js';
+import { useSalesDraft } from '../../shared/sales-draft-context.js';
 import {
   APPOINTMENT_STATUS_BADGE,
   APPOINTMENT_STATUS_LABEL,
@@ -104,6 +113,9 @@ export function VeterinaryPage() {
   const [appointments, setAppointments] = useState<AppointmentItem[]>([]);
   const [selectedPet, setSelectedPet] = useState<ClinicalRecord | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [editingConsultId, setEditingConsultId] = useState<string | null>(null);
+  const { openNewSale } = useSalesDraft();
   const { submitting, runLocked } = useSubmitLock();
 
   const [modal, setModal] = useState<
@@ -113,6 +125,7 @@ export function VeterinaryPage() {
     | 'editPet'
     | 'appointment'
     | 'consultation'
+    | 'editConsultation'
     | 'treatment'
     | 'vaccination'
     | 'deworming'
@@ -597,18 +610,78 @@ export function VeterinaryPage() {
 
   const handleChangeApptStatus = async (appt: AppointmentItem, status: AppointmentStatus) => {
     setError(null);
+    setNotice(null);
     try {
-      await apiRequest(`/api/veterinary/appointments/${appt.id}`, {
+      const res = await apiRequest<{
+        appointment: AppointmentItem;
+        autoConsultation?: { id: string };
+      }>(`/api/veterinary/appointments/${appt.id}`, {
         method: 'PATCH',
         body: JSON.stringify({
           month: appt.scheduledAt.slice(0, 7),
           status,
         }),
       });
-      setAppointments((prev) => prev.map((a) => (a.id === appt.id ? { ...a, status } : a)));
+      setAppointments((prev) => prev.map((a) => (a.id === appt.id ? res.appointment : a)));
+      if (res.autoConsultation) {
+        setNotice('Llegada confirmada: se registró automáticamente la consulta en el historial del paciente.');
+      }
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'No se pudo cambiar el estado del turno.');
     }
+  };
+
+  const handleDeleteClient = async (c: ClientItem) => {
+    if (!window.confirm(`¿Eliminar al cliente "${c.fullName}"?`)) return;
+    setError(null);
+    setNotice(null);
+    try {
+      await apiRequest(`/api/veterinary/clients/${c.id}`, { method: 'DELETE' });
+      setClients((prev) => prev.filter((item) => item.id !== c.id));
+      setNotice(`Cliente "${c.fullName}" eliminado.`);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'No se pudo eliminar el cliente.');
+    }
+  };
+
+  const handleDeletePet = async (p: PetItem) => {
+    if (!window.confirm(`¿Eliminar al paciente "${p.name}"?`)) return;
+    setError(null);
+    setNotice(null);
+    try {
+      await apiRequest(`/api/veterinary/pets/${p.id}`, { method: 'DELETE' });
+      setPets((prev) => prev.filter((item) => item.id !== p.id));
+      if (selectedPet?.pet.id === p.id) setSelectedPet(null);
+      setNotice(`Paciente "${p.name}" eliminado.`);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'No se pudo eliminar el paciente.');
+    }
+  };
+
+  const handleEditConsultation = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!selectedPet || !editingConsultId) return;
+    setError(null);
+    await runLocked(async () => {
+      try {
+        await apiRequest(
+          `/api/veterinary/pets/${selectedPet.pet.id}/consultations/${editingConsultId}`,
+          {
+            method: 'PATCH',
+            body: JSON.stringify({
+              reason: consultReason,
+              weightKg: consultWeight ? Number(consultWeight) : undefined,
+              definitiveDiagnosis: consultDiagnosis || undefined,
+            }),
+          }
+        );
+        setModal(null);
+        setEditingConsultId(null);
+        await Promise.all([loadBase(), openClinicalRecord(selectedPet.pet.id)]);
+      } catch (err) {
+        setError(err instanceof ApiClientError ? err.message : 'Error al actualizar consulta.');
+      }
+    });
   };
 
   return (
@@ -642,6 +715,7 @@ export function VeterinaryPage() {
       />
 
       {error && !modal && <div className="alert-error">{error}</div>}
+      {notice && <div className="alert-success">{notice}</div>}
 
       <div
         style={{
@@ -654,14 +728,32 @@ export function VeterinaryPage() {
         }}
       >
         <div className="segmented">
-          <button type="button" className={`segmented-btn ${tab === 'clients' ? 'active' : ''}`} onClick={() => setTab('clients')}>
-            Clientes ({clients.length})
+          <button
+            type="button"
+            className={`segmented-btn ${tab === 'clients' ? 'active' : ''}`}
+            onClick={() => setTab('clients')}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+          >
+            <IconUser size={16} />
+            <span>Clientes</span>
           </button>
-          <button type="button" className={`segmented-btn ${tab === 'patients' ? 'active' : ''}`} onClick={() => setTab('patients')}>
-            Pacientes ({pets.length})
+          <button
+            type="button"
+            className={`segmented-btn ${tab === 'patients' ? 'active' : ''}`}
+            onClick={() => setTab('patients')}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+          >
+            <IconDog size={16} />
+            <span>Pacientes</span>
           </button>
-          <button type="button" className={`segmented-btn ${tab === 'calendar' ? 'active' : ''}`} onClick={() => setTab('calendar')}>
-            Calendario ({appointments.length})
+          <button
+            type="button"
+            className={`segmented-btn ${tab === 'calendar' ? 'active' : ''}`}
+            onClick={() => setTab('calendar')}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+          >
+            <IconCalendar size={16} />
+            <span>Calendario</span>
           </button>
         </div>
 
@@ -688,7 +780,7 @@ export function VeterinaryPage() {
                       <td><strong>{c.fullName}</strong></td>
                       <td>{c.phone}</td>
                       <td style={{ color: 'var(--text-muted)' }}>{c.documentNumber || '—'}</td>
-                      <td style={{ textAlign: 'right' }}>
+                      <td style={{ textAlign: 'right', display: 'flex', gap: '0.35rem', justifyContent: 'flex-end' }}>
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm"
@@ -701,6 +793,15 @@ export function VeterinaryPage() {
                           }}
                         >
                           Editar
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          style={{ color: 'var(--danger)' }}
+                          aria-label={`Eliminar ${c.fullName}`}
+                          onClick={() => handleDeleteClient(c)}
+                        >
+                          <IconTrash size={15} />
                         </button>
                       </td>
                     </tr>
@@ -749,9 +850,18 @@ export function VeterinaryPage() {
                             <div>{p.lastWeightKg ? `${p.lastWeightKg} kg` : '—'}</div>
                           </td>
                           <td style={{ color: 'var(--text-secondary)' }}>{owner || '—'}</td>
-                          <td style={{ textAlign: 'right' }}>
+                          <td style={{ textAlign: 'right', display: 'flex', gap: '0.35rem', justifyContent: 'flex-end' }}>
                             <button type="button" className="btn btn-secondary btn-sm" onClick={() => openClinicalRecord(p.id)}>
                               Ver Historia
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              style={{ color: 'var(--danger)' }}
+                              aria-label={`Eliminar ${p.name}`}
+                              onClick={() => handleDeletePet(p)}
+                            >
+                              <IconTrash size={15} />
                             </button>
                           </td>
                         </tr>
@@ -784,6 +894,28 @@ export function VeterinaryPage() {
                   </div>
                 </div>
                 <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => {
+                      const ownerId = selectedPet.pet.clientIds[0] ?? '';
+                      const ownerName = clientMap.get(ownerId)?.fullName ?? '';
+                      openNewSale({
+                        clientId: ownerId,
+                        clientName: ownerName,
+                        petId: selectedPet.pet.id,
+                        petName: selectedPet.pet.name,
+                        item: {
+                          itemType: 'CONSULTATION',
+                          description: `Consulta - ${selectedPet.pet.name}`,
+                          quantity: 1,
+                          unitPrice: 10000,
+                        },
+                      });
+                    }}
+                  >
+                    Cobrar Consulta
+                  </button>
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
@@ -828,9 +960,24 @@ export function VeterinaryPage() {
                     <IconPlus size={14} /> <span>Nueva Consulta</span>
                   </button>
                   {selectedPet.consultations.map((c) => (
-                    <div key={c.id} className="card" style={{ marginBottom: '0.5rem', background: 'var(--surface-subtle)' }}>
-                      <strong>{c.reason}</strong> <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>({c.date.slice(0, 10)})</span>
-                      {c.definitiveDiagnosis && <div style={{ fontSize: '0.85rem' }}>Dx: {c.definitiveDiagnosis}</div>}
+                    <div key={c.id} className="card" style={{ marginBottom: '0.5rem', background: 'var(--surface-subtle)', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.5rem' }}>
+                      <div>
+                        <strong>{c.reason}</strong> <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>({c.date.slice(0, 10)})</span>
+                        {c.definitiveDiagnosis && <div style={{ fontSize: '0.85rem' }}>Dx: {c.definitiveDiagnosis}</div>}
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => {
+                          setEditingConsultId(c.id);
+                          setConsultReason(c.reason);
+                          setConsultWeight(c.weightKg !== undefined ? String(c.weightKg) : '');
+                          setConsultDiagnosis(c.definitiveDiagnosis ?? '');
+                          openModal('editConsultation');
+                        }}
+                      >
+                        Completar
+                      </button>
                     </div>
                   ))}
                 </div>
@@ -1169,8 +1316,8 @@ export function VeterinaryPage() {
         </form>
       </Modal>
 
-      <Modal open={modal === 'consultation'} title="Nueva Consulta" onClose={() => setModal(null)}>
-        <form onSubmit={handleAddConsultation}>
+      <Modal open={modal === 'consultation' || modal === 'editConsultation'} title={modal === 'editConsultation' ? 'Completar / Editar Consulta' : 'Nueva Consulta'} onClose={() => setModal(null)}>
+        <form onSubmit={modal === 'editConsultation' ? handleEditConsultation : handleAddConsultation}>
           {error && <div className="alert-error">{error}</div>}
           <div className="field"><label>Motivo</label><input value={consultReason} onChange={(e) => setConsultReason(e.target.value)} minLength={2} required /></div>
           <div className="field"><label>Peso (kg)</label><input type="number" step="0.1" value={consultWeight} onChange={(e) => setConsultWeight(e.target.value)} /></div>

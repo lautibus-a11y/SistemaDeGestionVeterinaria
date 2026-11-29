@@ -115,6 +115,21 @@ describe('Veterinaria Improvements & Stock Integrity', () => {
       body: JSON.stringify({ month: '2026-10', status: 'CONFIRMED' }),
     });
     expect(confirmRes.status).toBe(200);
+    const confirmBody = (await confirmRes.json()) as {
+      autoConsultation?: { id: string; appointmentId?: string };
+    };
+    expect(confirmBody.autoConsultation?.appointmentId).toBe(apptOct.appointment.id);
+
+    // Complete auto-generated consultation
+    const patchConsultRes = await req(
+      `/api/veterinary/pets/${pet.id}/consultations/${confirmBody.autoConsultation!.id}`,
+      {
+        method: 'PATCH',
+        headers: jsonHeaders,
+        body: JSON.stringify({ weightKg: 8.8, definitiveDiagnosis: 'Control al día' }),
+      }
+    );
+    expect(patchConsultRes.status).toBe(200);
 
     const cancelRes = await req(`/api/veterinary/appointments/${apptJan.appointment.id}`, {
       method: 'PATCH',
@@ -206,6 +221,8 @@ describe('Veterinaria Improvements & Stock Integrity', () => {
     const combinedPayload = {
       clientId: client.id,
       clientName: 'Pepito Gómez',
+      petId: pet.id,
+      petName: 'Toby',
       items: [
         { itemType: 'CONSULTATION', description: 'Consulta Veterinaria', quantity: 1, unitPrice: 10000 },
         { itemType: 'PRODUCT', referenceId: prodA.id, description: 'Alimento 3kg', quantity: 2, unitPrice: 9000 },
@@ -220,8 +237,13 @@ describe('Veterinaria Improvements & Stock Integrity', () => {
       body: JSON.stringify(combinedPayload),
     });
     expect(saleRes.status).toBe(201);
-    const saleBody = (await saleRes.json()) as { sale: { totalAmount: number } };
+    const saleBody = (await saleRes.json()) as {
+      sale: { totalAmount: number; petId?: string };
+      receipt: { petName?: string };
+    };
     expect(saleBody.sale.totalAmount).toBe(32500);
+    expect(saleBody.sale.petId).toBe(pet.id);
+    expect(saleBody.receipt.petName).toBe('Toby');
 
     // Replay same Idempotency-Key -> no duplicate stock deduction
     const replayRes = await req('/api/sales', {
@@ -236,5 +258,15 @@ describe('Veterinaria Improvements & Stock Integrity', () => {
     };
     expect(catalogAfter.products.find((p) => p.id === prodA.id)?.stock).toBe(3); // 5 - 2
     expect(catalogAfter.products.find((p) => p.id === prodB.id)?.stock).toBe(2); // 3 - 1
+
+    // 4. Safe deletion dependency checks
+    const delClientBlocked = await req(`/api/veterinary/clients/${client.id}`, { method: 'DELETE' });
+    expect(delClientBlocked.status).toBe(409);
+
+    const delProdBlocked = await req(`/api/inventory/products/${prodA.id}`, { method: 'DELETE' });
+    expect(delProdBlocked.status).toBe(409);
+
+    const delCatBlocked = await req(`/api/inventory/categories/${category.id}`, { method: 'DELETE' });
+    expect(delCatBlocked.status).toBe(409);
   });
 });

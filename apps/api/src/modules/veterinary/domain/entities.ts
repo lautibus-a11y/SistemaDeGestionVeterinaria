@@ -49,6 +49,7 @@ export interface PetIndexEntry {
 export interface Consultation extends BaseEntity {
   petId: string;
   clientId: string;
+  appointmentId?: string;
   veterinarianId: string;
   veterinarianName: string;
   date: string;

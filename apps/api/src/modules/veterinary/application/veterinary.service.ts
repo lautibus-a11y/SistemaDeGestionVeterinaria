@@ -45,11 +45,12 @@ export type AuditFn = (event: {
 export class VeterinaryService {
   constructor(
     private readonly repo: VeterinaryRepositoryPort,
-    private readonly recordAudit: AuditFn
+    private readonly recordAudit: AuditFn,
+    private readonly getClientDebt: (clientId: string) => Promise<number> = async () => 0
   ) {}
 
   async searchClients(query?: string): Promise<ClientIndexEntry[]> {
-    const list = await this.repo.listClientIndex();
+    const list = (await this.repo.listClientIndex()).filter((c) => c.isActive !== false);
     if (!query?.trim()) return list;
     const q = query.trim().toLowerCase();
     return list.filter(
@@ -135,8 +136,77 @@ export class VeterinaryService {
     return updated;
   }
 
+  async deleteClient(actor: AuthUserContext, id: string): Promise<void> {
+    const existing = await this.repo.getClient(id);
+    if (!existing || !existing.isActive) {
+      throw AppError.notFound('Cliente no encontrado.');
+    }
+    const [allPets, debt] = await Promise.all([this.repo.listPetIndex(), this.getClientDebt(id)]);
+    const activePets = allPets.filter((p) => p.isActive !== false && p.clientIds.includes(id));
+    if (activePets.length > 0) {
+      throw AppError.conflict(
+        `No se puede eliminar el cliente porque tiene ${activePets.length} paciente(s) activo(s) asociado(s).`
+      );
+    }
+    if (debt > 0) {
+      throw AppError.conflict(
+        `No se puede eliminar el cliente porque registra un saldo pendiente de $${debt.toLocaleString()}.`
+      );
+    }
+    const now = nowIso();
+    await this.repo.saveClient({
+      ...existing,
+      isActive: false,
+      deletedAt: now,
+      updatedAt: now,
+      version: existing.version + 1,
+    });
+    await this.recordAudit({
+      userId: actor.userId,
+      username: actor.username,
+      action: 'DELETE_CLIENT',
+      module: 'veterinary',
+      entityType: 'Client',
+      entityId: id,
+    });
+  }
+
+  async deletePet(actor: AuthUserContext, petId: string): Promise<void> {
+    const bundle = await this.repo.getPetBundle(petId);
+    if (!bundle || !bundle.pet.isActive) {
+      throw AppError.notFound('Mascota no encontrada.');
+    }
+    const currentMonth = currentYearMonth();
+    const appts = await this.repo.listAppointments(currentMonth);
+    const hasPendingAppts = appts.some(
+      (a) => a.petId === petId && (a.status === 'SCHEDULED' || a.status === 'CONFIRMED')
+    );
+    if (hasPendingAppts) {
+      throw AppError.conflict(
+        'No se puede eliminar el paciente porque tiene turnos programados o confirmados en el calendario.'
+      );
+    }
+    const now = nowIso();
+    bundle.pet = {
+      ...bundle.pet,
+      isActive: false,
+      deletedAt: now,
+      updatedAt: now,
+      version: bundle.pet.version + 1,
+    };
+    await this.repo.savePetBundle(bundle);
+    await this.recordAudit({
+      userId: actor.userId,
+      username: actor.username,
+      action: 'DELETE_PET',
+      module: 'veterinary',
+      entityType: 'Pet',
+      entityId: petId,
+    });
+  }
+
   async searchPets(query?: string, clientId?: string): Promise<PetIndexEntry[]> {
-    let list = await this.repo.listPetIndex();
+    let list = (await this.repo.listPetIndex()).filter((p) => p.isActive !== false);
     if (clientId) {
       list = list.filter((p) => p.clientIds.includes(clientId));
     }
@@ -670,12 +740,62 @@ export class VeterinaryService {
     return appointment;
   }
 
+  async updateConsultation(
+    actor: AuthUserContext,
+    petId: string,
+    year: string,
+    consultationId: string,
+    patch: Partial<{
+      reason: string;
+      anamnesis: string;
+      physicalExam: string;
+      temperatureC: number;
+      weightKg: number;
+      presumptiveDiagnosis: string;
+      definitiveDiagnosis: string;
+      observations: string;
+    }>
+  ): Promise<Consultation> {
+    const [bundle, yearly] = await Promise.all([
+      this.repo.getPetBundle(petId),
+      this.repo.getYearlyClinical(petId, year),
+    ]);
+    if (!bundle) throw AppError.notFound('Mascota no encontrada.');
+    const idx = yearly.consultations.findIndex((c) => c.id === consultationId);
+    if (idx === -1) throw AppError.notFound('Consulta no encontrada.');
+
+    const existing = yearly.consultations[idx]!;
+    const updated: Consultation = {
+      ...existing,
+      ...patch,
+      version: existing.version + 1,
+      updatedAt: nowIso(),
+    };
+    yearly.consultations[idx] = updated;
+
+    const saves: Promise<unknown>[] = [this.repo.saveYearlyClinical(petId, year, yearly)];
+    if (patch.weightKg !== undefined && patch.weightKg > 0 && patch.weightKg !== existing.weightKg) {
+      bundle.weights.unshift({
+        id: generateId(),
+        petId,
+        recordedAt: nowIso(),
+        weightKg: patch.weightKg,
+        source: 'CONSULTATION',
+        consultationId: updated.id,
+        recordedBy: actor.userId,
+      });
+      saves.push(this.repo.savePetBundle(bundle));
+    }
+    await Promise.all(saves);
+    return updated;
+  }
+
   async updateAppointment(
-    _actor: AuthUserContext,
+    actor: AuthUserContext,
     yearMonth: string,
     appointmentId: string,
     patch: { status?: AppointmentStatus; scheduledAt?: string; notes?: string }
-  ): Promise<Appointment> {
+  ): Promise<{ appointment: Appointment; autoConsultation?: Consultation }> {
     const list = await this.repo.listAppointments(yearMonth);
     const idx = list.findIndex((a) => a.id === appointmentId);
     if (idx === -1) {
@@ -701,6 +821,34 @@ export class VeterinaryService {
     };
     list[idx] = updated;
     await this.repo.saveAppointments(yearMonth, list);
-    return updated;
+
+    let autoConsultation: Consultation | undefined;
+    if (patch.status === 'CONFIRMED' && updated.petId) {
+      const now = nowIso();
+      const year = currentYear(now);
+      const yearly = await this.repo.getYearlyClinical(updated.petId, year);
+      const alreadyExists = yearly.consultations.some((c) => c.appointmentId === updated.id);
+      if (!alreadyExists) {
+        autoConsultation = {
+          id: generateId(),
+          version: 1,
+          petId: updated.petId,
+          clientId: updated.clientId,
+          appointmentId: updated.id,
+          veterinarianId: actor.userId,
+          veterinarianName: actor.fullName,
+          date: now,
+          reason: updated.reason,
+          observations: 'Consulta generada automáticamente al confirmar llegada del turno.',
+          createdAt: now,
+          updatedAt: now,
+          createdBy: actor.userId,
+        };
+        yearly.consultations.unshift(autoConsultation);
+        await this.repo.saveYearlyClinical(updated.petId, year, yearly);
+      }
+    }
+
+    return { appointment: updated, autoConsultation };
   }
 }
