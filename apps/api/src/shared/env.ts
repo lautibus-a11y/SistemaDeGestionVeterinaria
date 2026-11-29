@@ -9,6 +9,7 @@ export interface AuthUserContext {
 export interface Bindings {
   VET_BUCKET: R2Bucket;
   COMMERCE_COORDINATOR: DurableObjectNamespace;
+  ASSETS?: Fetcher;
   ALLOWED_ORIGIN: string;
   JWT_SECRET: string;
   REFRESH_SECRET: string;

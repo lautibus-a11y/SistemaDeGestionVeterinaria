@@ -45,8 +45,10 @@ export function createApiApp(deps: AppDependencies): Hono<AppEnv> {
 
   app.use('/api/*', async (c, next) => {
     const allowedOrigin = c.env?.ALLOWED_ORIGIN || 'http://localhost:5173';
+    const selfOrigin = new URL(c.req.url).origin;
     const middleware = cors({
-      origin: allowedOrigin,
+      origin: (origin) =>
+        !origin || origin === allowedOrigin || origin === selfOrigin ? origin : allowedOrigin,
       credentials: true,
       allowHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key'],
       allowMethods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
@@ -196,6 +198,13 @@ export function createApiApp(deps: AppDependencies): Hono<AppEnv> {
     '/api/sales',
     createSalesRoutes((c) => buildServices(c.env).salesService)
   );
+
+  app.all('*', async (c) => {
+    if (!c.req.path.startsWith('/api/') && c.env?.ASSETS) {
+      return c.env.ASSETS.fetch(c.req.raw);
+    }
+    return c.json({ error: { code: 'NOT_FOUND', message: 'Ruta no encontrada.' } }, 404);
+  });
 
   return app;
 }
