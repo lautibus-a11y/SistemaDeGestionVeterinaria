@@ -4,6 +4,7 @@ import { IconPlus, IconWallet, PageHeader } from '../../components/Icons.js';
 import { Modal, StatCard } from '../../components/ui.js';
 import { ApiClientError, apiRequest, newIdempotencyKey } from '../../shared/api-client.js';
 import { CASH_MOVEMENT_LABEL, labelOf, PAYMENT_METHOD_LABEL } from '../../shared/labels.js';
+import { useSubmitLock } from '../../shared/use-submit-lock.js';
 
 interface CashSessionData {
   id: string;
@@ -39,6 +40,7 @@ export function CashPage() {
   const [closedSessions, setClosedSessions] = useState<CashSessionData[]>([]);
   const [report, setReport] = useState<EconomicReport | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const { submitting, runLocked } = useSubmitLock();
   const [modal, setModal] = useState<'open' | 'movement' | 'close' | null>(null);
 
   const [openingAmount, setOpeningAmount] = useState('0');
@@ -75,57 +77,63 @@ export function CashPage() {
   const handleOpen = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
-    try {
-      await apiRequest('/api/cash/open', {
-        method: 'POST',
-        idempotencyKey: newIdempotencyKey(),
-        body: JSON.stringify({ openingAmount: Number(openingAmount) }),
-      });
-      setModal(null);
-      await load();
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Error al abrir caja.');
-    }
+    await runLocked(async () => {
+      try {
+        await apiRequest('/api/cash/open', {
+          method: 'POST',
+          idempotencyKey: newIdempotencyKey(),
+          body: JSON.stringify({ openingAmount: Number(openingAmount) }),
+        });
+        setModal(null);
+        await load();
+      } catch (err) {
+        setError(err instanceof ApiClientError ? err.message : 'Error al abrir caja.');
+      }
+    });
   };
 
   const handleMovement = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
-    try {
-      await apiRequest('/api/cash/movements', {
-        method: 'POST',
-        idempotencyKey: newIdempotencyKey(),
-        body: JSON.stringify({
-          type: movType,
-          category: movType === 'INCOME' ? 'Ingreso manual' : 'Egreso manual',
-          method: movMethod,
-          amount: Number(movAmount),
-          description: movDesc,
-        }),
-      });
-      setMovAmount('');
-      setMovDesc('');
-      setModal(null);
-      await load();
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Error al registrar movimiento.');
-    }
+    await runLocked(async () => {
+      try {
+        await apiRequest('/api/cash/movements', {
+          method: 'POST',
+          idempotencyKey: newIdempotencyKey(),
+          body: JSON.stringify({
+            type: movType,
+            category: movType === 'INCOME' ? 'Ingreso manual' : 'Egreso manual',
+            method: movMethod,
+            amount: Number(movAmount),
+            description: movDesc,
+          }),
+        });
+        setMovAmount('');
+        setMovDesc('');
+        setModal(null);
+        await load();
+      } catch (err) {
+        setError(err instanceof ApiClientError ? err.message : 'Error al registrar movimiento.');
+      }
+    });
   };
 
   const handleClose = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
-    try {
-      await apiRequest('/api/cash/close', {
-        method: 'POST',
-        idempotencyKey: newIdempotencyKey(),
-        body: JSON.stringify({ countedCashAmount: Number(countedAmount) }),
-      });
-      setModal(null);
-      await load();
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Error al cerrar caja.');
-    }
+    await runLocked(async () => {
+      try {
+        await apiRequest('/api/cash/close', {
+          method: 'POST',
+          idempotencyKey: newIdempotencyKey(),
+          body: JSON.stringify({ countedCashAmount: Number(countedAmount) }),
+        });
+        setModal(null);
+        await load();
+      } catch (err) {
+        setError(err instanceof ApiClientError ? err.message : 'Error al cerrar caja.');
+      }
+    });
   };
 
   return (
@@ -252,7 +260,9 @@ export function CashPage() {
         <form onSubmit={handleOpen}>
           {error && <div className="alert-error">{error}</div>}
           <div className="field"><label>Efectivo inicial</label><input type="number" min="0" value={openingAmount} onChange={(e) => setOpeningAmount(e.target.value)} required /></div>
-          <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>Abrir Caja</button>
+          <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={submitting}>
+            {submitting ? 'Abriendo...' : 'Abrir Caja'}
+          </button>
         </form>
       </Modal>
 
@@ -265,7 +275,9 @@ export function CashPage() {
           </div>
           <div className="field"><label>Monto</label><input type="number" min="1" value={movAmount} onChange={(e) => setMovAmount(e.target.value)} required /></div>
           <div className="field"><label>Descripción</label><input value={movDesc} onChange={(e) => setMovDesc(e.target.value)} required /></div>
-          <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>Guardar Movimiento</button>
+          <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={submitting}>
+            {submitting ? 'Guardando...' : 'Guardar Movimiento'}
+          </button>
         </form>
       </Modal>
 
@@ -277,7 +289,9 @@ export function CashPage() {
             <div style={{ fontSize: '1.35rem', fontWeight: 700 }}>${(session?.expectedCashAmount ?? 0).toLocaleString()}</div>
           </div>
           <div className="field"><label>Efectivo real contado</label><input type="number" min="0" value={countedAmount} onChange={(e) => setCountedAmount(e.target.value)} required /></div>
-          <button type="submit" className="btn btn-danger" style={{ width: '100%' }}>Confirmar Cierre Definitivo</button>
+          <button type="submit" className="btn btn-danger" style={{ width: '100%' }} disabled={submitting}>
+            {submitting ? 'Cerrando...' : 'Confirmar Cierre Definitivo'}
+          </button>
         </form>
       </Modal>
     </div>

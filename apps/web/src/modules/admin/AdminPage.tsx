@@ -3,6 +3,7 @@ import { IconPlus, IconShield, PageHeader } from '../../components/Icons.js';
 import { Modal } from '../../components/ui.js';
 import { ApiClientError, apiRequest } from '../../shared/api-client.js';
 import { labelOf, ROLE_LABEL } from '../../shared/labels.js';
+import { useSubmitLock } from '../../shared/use-submit-lock.js';
 
 interface UserRow {
   id: string;
@@ -54,6 +55,7 @@ export function AdminPage() {
   const [backups, setBackups] = useState<BackupRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const { submitting, runLocked } = useSubmitLock();
   const [openNewUser, setOpenNewUser] = useState(false);
 
   const [username, setUsername] = useState('');
@@ -90,20 +92,22 @@ export function AdminPage() {
     e.preventDefault();
     setError(null);
     setMessage(null);
-    try {
-      await apiRequest('/api/admin/users', {
-        method: 'POST',
-        body: JSON.stringify({ username, fullName, password, roleIds: [roleId] }),
-      });
-      setUsername('');
-      setFullName('');
-      setPassword('');
-      setOpenNewUser(false);
-      setMessage('Usuario creado correctamente.');
-      await load();
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Error al crear usuario.');
-    }
+    await runLocked(async () => {
+      try {
+        await apiRequest('/api/admin/users', {
+          method: 'POST',
+          body: JSON.stringify({ username, fullName, password, roleIds: [roleId] }),
+        });
+        setUsername('');
+        setFullName('');
+        setPassword('');
+        setOpenNewUser(false);
+        setMessage('Usuario creado correctamente.');
+        void load();
+      } catch (err) {
+        setError(err instanceof ApiClientError ? err.message : 'Error al crear usuario.');
+      }
+    });
   };
 
   const handleToggleUser = async (u: UserRow) => {
@@ -337,7 +341,9 @@ export function AdminPage() {
               <option value="veterinarian">Veterinario</option><option value="receptionist">Recepcionista</option><option value="admin">Administrador</option>
             </select>
           </div>
-          <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>Crear Usuario</button>
+          <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={submitting}>
+            {submitting ? 'Guardando...' : 'Crear Usuario'}
+          </button>
         </form>
       </Modal>
     </div>

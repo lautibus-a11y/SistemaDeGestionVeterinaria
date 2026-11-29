@@ -212,7 +212,7 @@ export function VeterinaryPage() {
     setError(null);
     await runLocked(async () => {
       try {
-        await apiRequest('/api/veterinary/clients', {
+        const res = await apiRequest<{ client: ClientItem }>('/api/veterinary/clients', {
           method: 'POST',
           body: JSON.stringify({
             fullName: clientName,
@@ -220,11 +220,14 @@ export function VeterinaryPage() {
             documentNumber: clientDoc || undefined,
           }),
         });
+        setClients((prev) => [...prev, res.client]);
+        if (!petClientId) setPetClientId(res.client.id);
+        if (!apptClientId) setApptClientId(res.client.id);
         setClientName('');
         setClientPhone('');
         setClientDoc('');
         setModal(null);
-        await loadAll();
+        void loadAll();
       } catch (err) {
         setError(err instanceof ApiClientError ? err.message : 'Error al crear cliente.');
       }
@@ -256,193 +259,212 @@ export function VeterinaryPage() {
   const handleCreatePet = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
-    try {
-      await apiRequest('/api/veterinary/pets', {
-        method: 'POST',
-        body: JSON.stringify({
-          name: petName,
-          species: petSpecies,
-          sex: 'UNKNOWN',
-          allergies: petAllergies
-            .split(',')
-            .map((s) => s.trim())
-            .filter(Boolean),
-          clientIds: [petClientId],
-        }),
-      });
-      setPetName('');
-      setPetAllergies('');
-      setModal(null);
-      await loadAll();
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Error al registrar mascota.');
-    }
+    await runLocked(async () => {
+      try {
+        const res = await apiRequest<{ pet: PetItem }>('/api/veterinary/pets', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: petName,
+            species: petSpecies,
+            sex: 'UNKNOWN',
+            allergies: petAllergies
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean),
+            clientIds: [petClientId],
+          }),
+        });
+        setPets((prev) => [...prev, res.pet]);
+        setPetName('');
+        setPetAllergies('');
+        setModal(null);
+        void loadAll();
+      } catch (err) {
+        setError(err instanceof ApiClientError ? err.message : 'Error al registrar mascota.');
+      }
+    });
   };
 
   const handleEditPet = async (e: FormEvent) => {
     e.preventDefault();
     if (!selectedPet) return;
     setError(null);
-    try {
-      await apiRequest(`/api/veterinary/pets/${selectedPet.pet.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          name: petName,
-          species: petSpecies,
-          allergies: petAllergies
-            .split(',')
-            .map((s) => s.trim())
-            .filter(Boolean),
-        }),
-      });
-      setModal(null);
-      await Promise.all([loadAll(), openClinicalRecord(selectedPet.pet.id)]);
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Error al actualizar mascota.');
-    }
+    await runLocked(async () => {
+      try {
+        await apiRequest(`/api/veterinary/pets/${selectedPet.pet.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            name: petName,
+            species: petSpecies,
+            allergies: petAllergies
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean),
+          }),
+        });
+        setModal(null);
+        await Promise.all([loadAll(), openClinicalRecord(selectedPet.pet.id)]);
+      } catch (err) {
+        setError(err instanceof ApiClientError ? err.message : 'Error al actualizar mascota.');
+      }
+    });
   };
 
   const handleAddConsultation = async (e: FormEvent) => {
     e.preventDefault();
     if (!selectedPet) return;
     setError(null);
-    try {
-      await apiRequest(`/api/veterinary/pets/${selectedPet.pet.id}/consultations`, {
-        method: 'POST',
-        body: JSON.stringify({
-          clientId: selectedPet.pet.clientIds[0],
-          reason: consultReason,
-          weightKg: consultWeight ? Number(consultWeight) : undefined,
-          definitiveDiagnosis: consultDiagnosis || undefined,
-        }),
-      });
-      setConsultReason('');
-      setConsultWeight('');
-      setConsultDiagnosis('');
-      setModal(null);
-      await openClinicalRecord(selectedPet.pet.id);
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Error al registrar consulta.');
-    }
+    await runLocked(async () => {
+      try {
+        await apiRequest(`/api/veterinary/pets/${selectedPet.pet.id}/consultations`, {
+          method: 'POST',
+          body: JSON.stringify({
+            clientId: selectedPet.pet.clientIds[0],
+            reason: consultReason,
+            weightKg: consultWeight ? Number(consultWeight) : undefined,
+            definitiveDiagnosis: consultDiagnosis || undefined,
+          }),
+        });
+        setConsultReason('');
+        setConsultWeight('');
+        setConsultDiagnosis('');
+        setModal(null);
+        await openClinicalRecord(selectedPet.pet.id);
+      } catch (err) {
+        setError(err instanceof ApiClientError ? err.message : 'Error al registrar consulta.');
+      }
+    });
   };
 
   const handleAddTreatment = async (e: FormEvent) => {
     e.preventDefault();
     if (!selectedPet) return;
     setError(null);
-    try {
-      await apiRequest(`/api/veterinary/pets/${selectedPet.pet.id}/treatments`, {
-        method: 'POST',
-        body: JSON.stringify({ name: treatName, dosage: treatDosage, frequency: treatFreq }),
-      });
-      setTreatName('');
-      setTreatDosage('');
-      setTreatFreq('');
-      setModal(null);
-      await openClinicalRecord(selectedPet.pet.id);
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Error al registrar tratamiento.');
-    }
+    await runLocked(async () => {
+      try {
+        await apiRequest(`/api/veterinary/pets/${selectedPet.pet.id}/treatments`, {
+          method: 'POST',
+          body: JSON.stringify({ name: treatName, dosage: treatDosage, frequency: treatFreq }),
+        });
+        setTreatName('');
+        setTreatDosage('');
+        setTreatFreq('');
+        setModal(null);
+        await openClinicalRecord(selectedPet.pet.id);
+      } catch (err) {
+        setError(err instanceof ApiClientError ? err.message : 'Error al registrar tratamiento.');
+      }
+    });
   };
 
   const handleAddVaccination = async (e: FormEvent) => {
     e.preventDefault();
     if (!selectedPet) return;
     setError(null);
-    try {
-      await apiRequest(`/api/veterinary/pets/${selectedPet.pet.id}/vaccinations`, {
-        method: 'POST',
-        body: JSON.stringify({
-          vaccineName: vacName,
-          batchNumber: vacBatch || undefined,
-          nextDueAt: vacNext ? new Date(vacNext).toISOString() : undefined,
-        }),
-      });
-      setVacName('');
-      setVacBatch('');
-      setVacNext('');
-      setModal(null);
-      await openClinicalRecord(selectedPet.pet.id);
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Error al registrar vacuna.');
-    }
+    await runLocked(async () => {
+      try {
+        await apiRequest(`/api/veterinary/pets/${selectedPet.pet.id}/vaccinations`, {
+          method: 'POST',
+          body: JSON.stringify({
+            vaccineName: vacName,
+            batchNumber: vacBatch || undefined,
+            nextDueAt: vacNext ? new Date(vacNext).toISOString() : undefined,
+          }),
+        });
+        setVacName('');
+        setVacBatch('');
+        setVacNext('');
+        setModal(null);
+        await openClinicalRecord(selectedPet.pet.id);
+      } catch (err) {
+        setError(err instanceof ApiClientError ? err.message : 'Error al registrar vacuna.');
+      }
+    });
   };
 
   const handleAddDeworming = async (e: FormEvent) => {
     e.preventDefault();
     if (!selectedPet) return;
     setError(null);
-    try {
-      await apiRequest(`/api/veterinary/pets/${selectedPet.pet.id}/dewormings`, {
-        method: 'POST',
-        body: JSON.stringify({
-          productName: dewProduct,
-          dose: dewDose || undefined,
-          nextDueAt: dewNext ? new Date(dewNext).toISOString() : undefined,
-        }),
-      });
-      setDewProduct('');
-      setDewDose('');
-      setDewNext('');
-      setModal(null);
-      await openClinicalRecord(selectedPet.pet.id);
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Error al registrar desparasitación.');
-    }
+    await runLocked(async () => {
+      try {
+        await apiRequest(`/api/veterinary/pets/${selectedPet.pet.id}/dewormings`, {
+          method: 'POST',
+          body: JSON.stringify({
+            productName: dewProduct,
+            dose: dewDose || undefined,
+            nextDueAt: dewNext ? new Date(dewNext).toISOString() : undefined,
+          }),
+        });
+        setDewProduct('');
+        setDewDose('');
+        setDewNext('');
+        setModal(null);
+        await openClinicalRecord(selectedPet.pet.id);
+      } catch (err) {
+        setError(err instanceof ApiClientError ? err.message : 'Error al registrar desparasitación.');
+      }
+    });
   };
 
   const handleAddWeight = async (e: FormEvent) => {
     e.preventDefault();
     if (!selectedPet) return;
     setError(null);
-    try {
-      await apiRequest(`/api/veterinary/pets/${selectedPet.pet.id}/weights`, {
-        method: 'POST',
-        body: JSON.stringify({ weightKg: Number(manualWeight) }),
-      });
-      setManualWeight('');
-      setModal(null);
-      await openClinicalRecord(selectedPet.pet.id);
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Error al registrar peso.');
-    }
+    await runLocked(async () => {
+      try {
+        await apiRequest(`/api/veterinary/pets/${selectedPet.pet.id}/weights`, {
+          method: 'POST',
+          body: JSON.stringify({ weightKg: Number(manualWeight) }),
+        });
+        setManualWeight('');
+        setModal(null);
+        await openClinicalRecord(selectedPet.pet.id);
+      } catch (err) {
+        setError(err instanceof ApiClientError ? err.message : 'Error al registrar peso.');
+      }
+    });
   };
 
   const handleAddProcedure = async (e: FormEvent) => {
     e.preventDefault();
     if (!selectedPet) return;
     setError(null);
-    try {
-      await apiRequest(`/api/veterinary/pets/${selectedPet.pet.id}/procedures`, {
-        method: 'POST',
-        body: JSON.stringify({ type: procType, description: procDesc }),
-      });
-      setProcType('');
-      setProcDesc('');
-      setModal(null);
-      await openClinicalRecord(selectedPet.pet.id);
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Error al registrar procedimiento.');
-    }
+    await runLocked(async () => {
+      try {
+        await apiRequest(`/api/veterinary/pets/${selectedPet.pet.id}/procedures`, {
+          method: 'POST',
+          body: JSON.stringify({ type: procType, description: procDesc }),
+        });
+        setProcType('');
+        setProcDesc('');
+        setModal(null);
+        await openClinicalRecord(selectedPet.pet.id);
+      } catch (err) {
+        setError(err instanceof ApiClientError ? err.message : 'Error al registrar procedimiento.');
+      }
+    });
   };
 
   const handleUploadAttachment = async (e: FormEvent) => {
     e.preventDefault();
     if (!selectedPet || !attachFile) return;
     setError(null);
-    try {
-      const form = new FormData();
-      form.append('file', attachFile);
-      await apiRequest(`/api/veterinary/pets/${selectedPet.pet.id}/attachments`, {
-        method: 'POST',
-        body: form,
-      });
-      setAttachFile(null);
-      setModal(null);
-      await openClinicalRecord(selectedPet.pet.id);
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Error al subir adjunto.');
-    }
+    await runLocked(async () => {
+      try {
+        const form = new FormData();
+        form.append('file', attachFile);
+        await apiRequest(`/api/veterinary/pets/${selectedPet.pet.id}/attachments`, {
+          method: 'POST',
+          body: form,
+        });
+        setAttachFile(null);
+        setModal(null);
+        await openClinicalRecord(selectedPet.pet.id);
+      } catch (err) {
+        setError(err instanceof ApiClientError ? err.message : 'Error al subir adjunto.');
+      }
+    });
   };
 
   const handleViewAttachment = async (petId: string, attachmentId: string, fileName: string) => {
@@ -463,21 +485,24 @@ export function VeterinaryPage() {
   const handleCreateAppointment = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
-    try {
-      await apiRequest('/api/veterinary/appointments', {
-        method: 'POST',
-        body: JSON.stringify({
-          clientId: apptClientId,
-          scheduledAt: new Date(apptDate).toISOString(),
-          reason: apptReason,
-        }),
-      });
-      setApptReason('');
-      setModal(null);
-      await loadAll();
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Error al agendar turno.');
-    }
+    await runLocked(async () => {
+      try {
+        const res = await apiRequest<{ appointment: AppointmentItem }>('/api/veterinary/appointments', {
+          method: 'POST',
+          body: JSON.stringify({
+            clientId: apptClientId,
+            scheduledAt: new Date(apptDate).toISOString(),
+            reason: apptReason,
+          }),
+        });
+        setAppointments((prev) => [...prev, res.appointment]);
+        setApptReason('');
+        setModal(null);
+        void loadAll();
+      } catch (err) {
+        setError(err instanceof ApiClientError ? err.message : 'Error al agendar turno.');
+      }
+    });
   };
 
   const handleChangeApptStatus = async (appt: AppointmentItem, status: AppointmentStatus) => {
@@ -945,7 +970,9 @@ export function VeterinaryPage() {
             </select>
           </div>
           <div className="field"><label>Alergias (separadas por coma)</label><input value={petAllergies} onChange={(e) => setPetAllergies(e.target.value)} /></div>
-          <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={!petClientId}>Registrar Mascota</button>
+          <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={!petClientId || submitting}>
+            {submitting ? 'Guardando...' : 'Registrar Mascota'}
+          </button>
         </form>
       </Modal>
 
@@ -960,7 +987,9 @@ export function VeterinaryPage() {
             </select>
           </div>
           <div className="field"><label>Alergias (separadas por coma)</label><input value={petAllergies} onChange={(e) => setPetAllergies(e.target.value)} /></div>
-          <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>Actualizar Mascota</button>
+          <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={submitting}>
+            {submitting ? 'Guardando...' : 'Actualizar Mascota'}
+          </button>
         </form>
       </Modal>
 
@@ -976,7 +1005,9 @@ export function VeterinaryPage() {
           </div>
           <div className="field"><label>Fecha y hora</label><input type="datetime-local" value={apptDate} onChange={(e) => setApptDate(e.target.value)} required /></div>
           <div className="field"><label>Motivo</label><input value={apptReason} onChange={(e) => setApptReason(e.target.value)} minLength={2} required /></div>
-          <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={!apptClientId}>Confirmar Turno</button>
+          <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={!apptClientId || submitting}>
+            {submitting ? 'Guardando...' : 'Confirmar Turno'}
+          </button>
         </form>
       </Modal>
 
@@ -986,7 +1017,9 @@ export function VeterinaryPage() {
           <div className="field"><label>Motivo</label><input value={consultReason} onChange={(e) => setConsultReason(e.target.value)} minLength={2} required /></div>
           <div className="field"><label>Peso (kg)</label><input type="number" step="0.1" value={consultWeight} onChange={(e) => setConsultWeight(e.target.value)} /></div>
           <div className="field"><label>Diagnóstico</label><textarea value={consultDiagnosis} onChange={(e) => setConsultDiagnosis(e.target.value)} /></div>
-          <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>Guardar Consulta</button>
+          <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={submitting}>
+            {submitting ? 'Guardando...' : 'Guardar Consulta'}
+          </button>
         </form>
       </Modal>
 
@@ -996,7 +1029,9 @@ export function VeterinaryPage() {
           <div className="field"><label>Fármaco / Indicación</label><input value={treatName} onChange={(e) => setTreatName(e.target.value)} required /></div>
           <div className="field"><label>Dosis</label><input value={treatDosage} onChange={(e) => setTreatDosage(e.target.value)} required /></div>
           <div className="field"><label>Frecuencia</label><input value={treatFreq} onChange={(e) => setTreatFreq(e.target.value)} required /></div>
-          <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>Guardar Tratamiento</button>
+          <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={submitting}>
+            {submitting ? 'Guardando...' : 'Guardar Tratamiento'}
+          </button>
         </form>
       </Modal>
 
@@ -1006,7 +1041,9 @@ export function VeterinaryPage() {
           <div className="field"><label>Vacuna</label><input value={vacName} onChange={(e) => setVacName(e.target.value)} required /></div>
           <div className="field"><label>Lote (opcional)</label><input value={vacBatch} onChange={(e) => setVacBatch(e.target.value)} /></div>
           <div className="field"><label>Próximo refuerzo (opcional)</label><input type="date" value={vacNext} onChange={(e) => setVacNext(e.target.value)} /></div>
-          <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>Guardar Vacuna</button>
+          <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={submitting}>
+            {submitting ? 'Guardando...' : 'Guardar Vacuna'}
+          </button>
         </form>
       </Modal>
 
@@ -1016,7 +1053,9 @@ export function VeterinaryPage() {
           <div className="field"><label>Producto</label><input value={dewProduct} onChange={(e) => setDewProduct(e.target.value)} required /></div>
           <div className="field"><label>Dosis</label><input value={dewDose} onChange={(e) => setDewDose(e.target.value)} /></div>
           <div className="field"><label>Próximo refuerzo</label><input type="date" value={dewNext} onChange={(e) => setDewNext(e.target.value)} /></div>
-          <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>Guardar Desparasitación</button>
+          <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={submitting}>
+            {submitting ? 'Guardando...' : 'Guardar Desparasitación'}
+          </button>
         </form>
       </Modal>
 
@@ -1024,7 +1063,9 @@ export function VeterinaryPage() {
         <form onSubmit={handleAddWeight}>
           {error && <div className="alert-error">{error}</div>}
           <div className="field"><label>Peso (kg)</label><input type="number" step="0.1" min="0.1" value={manualWeight} onChange={(e) => setManualWeight(e.target.value)} required /></div>
-          <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>Guardar Peso</button>
+          <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={submitting}>
+            {submitting ? 'Guardando...' : 'Guardar Peso'}
+          </button>
         </form>
       </Modal>
 
@@ -1033,7 +1074,9 @@ export function VeterinaryPage() {
           {error && <div className="alert-error">{error}</div>}
           <div className="field"><label>Tipo (ej. Cirugía, Radiografía)</label><input value={procType} onChange={(e) => setProcType(e.target.value)} required /></div>
           <div className="field"><label>Descripción</label><textarea value={procDesc} onChange={(e) => setProcDesc(e.target.value)} required /></div>
-          <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>Guardar Procedimiento</button>
+          <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={submitting}>
+            {submitting ? 'Guardando...' : 'Guardar Procedimiento'}
+          </button>
         </form>
       </Modal>
 
@@ -1044,7 +1087,9 @@ export function VeterinaryPage() {
             <label>Archivo (JPEG, PNG, WEBP o PDF — máx 10 MB)</label>
             <input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={(e) => setAttachFile(e.target.files?.[0] ?? null)} required />
           </div>
-          <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={!attachFile}>Subir Adjunto</button>
+          <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={!attachFile || submitting}>
+            {submitting ? 'Subiendo...' : 'Subir Adjunto'}
+          </button>
         </form>
       </Modal>
     </div>

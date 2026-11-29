@@ -4,6 +4,7 @@ import { IconAlert, IconBox, IconPlus, PageHeader } from '../../components/Icons
 import { Modal, SearchInput } from '../../components/ui.js';
 import { ApiClientError, apiRequest, newIdempotencyKey } from '../../shared/api-client.js';
 import { labelOf, STOCK_MOVEMENT_LABEL } from '../../shared/labels.js';
+import { useSubmitLock } from '../../shared/use-submit-lock.js';
 
 interface ProductItem {
   id: string;
@@ -48,6 +49,7 @@ export function InventoryPage() {
   const [search, setSearch] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const { submitting, runLocked } = useSubmitLock();
   const [modal, setModal] = useState<'category' | 'product' | 'editProduct' | 'adjust' | null>(null);
 
   const [catName, setCatName] = useState('');
@@ -110,47 +112,57 @@ export function InventoryPage() {
     e.preventDefault();
     setError(null);
     setMessage(null);
-    try {
-      await apiRequest('/api/inventory/categories', {
-        method: 'POST',
-        body: JSON.stringify({ name: catName }),
-      });
-      setCatName('');
-      setModal(null);
-      setMessage('Categoría creada correctamente.');
-      setTab('categories');
-      await load();
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Error al crear categoría.');
-    }
+    await runLocked(async () => {
+      try {
+        const res = await apiRequest<{ category: { id: string; name: string } }>(
+          '/api/inventory/categories',
+          {
+            method: 'POST',
+            body: JSON.stringify({ name: catName }),
+          }
+        );
+        setCategories((prev) => [...prev, res.category]);
+        if (!catId) setCatId(res.category.id);
+        setCatName('');
+        setModal(null);
+        setMessage('Categoría creada correctamente.');
+        setTab('categories');
+        void load();
+      } catch (err) {
+        setError(err instanceof ApiClientError ? err.message : 'Error al crear categoría.');
+      }
+    });
   };
 
   const handleCreateProduct = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
     setMessage(null);
-    try {
-      await apiRequest('/api/inventory/products', {
-        method: 'POST',
-        body: JSON.stringify({
-          name: prodName,
-          categoryId: catId,
-          unit,
-          costPrice: Number(costPrice),
-          salePrice: Number(salePrice),
-          minStock: Number(minStock),
-          initialStock: Number(initialStock || 0),
-          tracksExpiration: tracksExp,
-        }),
-      });
-      setProdName('');
-      setInitialStock('0');
-      setModal(null);
-      setMessage('Producto guardado correctamente.');
-      await load();
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Error al crear producto.');
-    }
+    await runLocked(async () => {
+      try {
+        const res = await apiRequest<{ product: ProductItem }>('/api/inventory/products', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: prodName,
+            categoryId: catId,
+            unit,
+            costPrice: Number(costPrice),
+            salePrice: Number(salePrice),
+            minStock: Number(minStock),
+            initialStock: Number(initialStock || 0),
+            tracksExpiration: tracksExp,
+          }),
+        });
+        setProducts((prev) => [...prev, { ...res.product, stock: Number(initialStock || 0) }]);
+        setProdName('');
+        setInitialStock('0');
+        setModal(null);
+        setMessage('Producto guardado correctamente.');
+        void load();
+      } catch (err) {
+        setError(err instanceof ApiClientError ? err.message : 'Error al crear producto.');
+      }
+    });
   };
 
   const handleEditProduct = async (e: FormEvent) => {
@@ -158,25 +170,27 @@ export function InventoryPage() {
     if (!editingProdId) return;
     setError(null);
     setMessage(null);
-    try {
-      await apiRequest(`/api/inventory/products/${editingProdId}`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          name: prodName,
-          categoryId: catId,
-          unit,
-          costPrice: Number(costPrice),
-          salePrice: Number(salePrice),
-          minStock: Number(minStock),
-          tracksExpiration: tracksExp,
-        }),
-      });
-      setModal(null);
-      setMessage('Producto actualizado.');
-      await load();
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Error al actualizar producto.');
-    }
+    await runLocked(async () => {
+      try {
+        await apiRequest(`/api/inventory/products/${editingProdId}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            name: prodName,
+            categoryId: catId,
+            unit,
+            costPrice: Number(costPrice),
+            salePrice: Number(salePrice),
+            minStock: Number(minStock),
+            tracksExpiration: tracksExp,
+          }),
+        });
+        setModal(null);
+        setMessage('Producto actualizado.');
+        void load();
+      } catch (err) {
+        setError(err instanceof ApiClientError ? err.message : 'Error al actualizar producto.');
+      }
+    });
   };
 
   const handleAdjust = async (e: FormEvent) => {
@@ -184,24 +198,29 @@ export function InventoryPage() {
     setError(null);
     setMessage(null);
     const delta = Number(adjDelta);
-    try {
-      await apiRequest('/api/inventory/adjustments', {
-        method: 'POST',
-        idempotencyKey: newIdempotencyKey(),
-        body: JSON.stringify({
-          productId: adjProdId,
-          type: delta > 0 ? 'IN' : 'OUT',
-          quantityDelta: delta,
-          reason: adjReason,
-        }),
-      });
-      setAdjReason('');
-      setModal(null);
-      setMessage('Stock ajustado.');
-      await load();
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Error al ajustar stock.');
-    }
+    await runLocked(async () => {
+      try {
+        await apiRequest('/api/inventory/adjustments', {
+          method: 'POST',
+          idempotencyKey: newIdempotencyKey(),
+          body: JSON.stringify({
+            productId: adjProdId,
+            type: delta > 0 ? 'IN' : 'OUT',
+            quantityDelta: delta,
+            reason: adjReason,
+          }),
+        });
+        setProducts((prev) =>
+          prev.map((p) => (p.id === adjProdId ? { ...p, stock: p.stock + delta } : p))
+        );
+        setAdjReason('');
+        setModal(null);
+        setMessage('Stock ajustado.');
+        void load();
+      } catch (err) {
+        setError(err instanceof ApiClientError ? err.message : 'Error al ajustar stock.');
+      }
+    });
   };
 
   return (
@@ -397,7 +416,9 @@ export function InventoryPage() {
         <form onSubmit={handleCreateCategory}>
           {error && <div className="alert-error">{error}</div>}
           <div className="field"><label>Nombre de categoría</label><input value={catName} onChange={(e) => setCatName(e.target.value)} required /></div>
-          <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>Crear Categoría</button>
+          <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={submitting}>
+            {submitting ? 'Guardando...' : 'Crear Categoría'}
+          </button>
         </form>
       </Modal>
 
@@ -440,7 +461,9 @@ export function InventoryPage() {
             <input type="checkbox" checked={tracksExp} onChange={(e) => setTracksExp(e.target.checked)} />
             Controlar vencimiento por lote
           </label>
-          <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={!catId}>Guardar Producto</button>
+          <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={!catId || submitting}>
+            {submitting ? 'Guardando...' : 'Guardar Producto'}
+          </button>
         </form>
       </Modal>
 
@@ -456,7 +479,9 @@ export function InventoryPage() {
           </div>
           <div className="field"><label>Cantidad (+ ingreso / - egreso)</label><input type="number" value={adjDelta} onChange={(e) => setAdjDelta(e.target.value)} required /></div>
           <div className="field"><label>Motivo</label><input value={adjReason} onChange={(e) => setAdjReason(e.target.value)} required minLength={3} /></div>
-          <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={!adjProdId}>Aplicar Ajuste</button>
+          <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={!adjProdId || submitting}>
+            {submitting ? 'Guardando...' : 'Aplicar Ajuste'}
+          </button>
         </form>
       </Modal>
     </div>

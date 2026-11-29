@@ -4,6 +4,7 @@ import { IconPlus, IconReceipt, PageHeader } from '../../components/Icons.js';
 import { Modal } from '../../components/ui.js';
 import { ApiClientError, apiRequest, newIdempotencyKey } from '../../shared/api-client.js';
 import { labelOf, PAYMENT_METHOD_LABEL, SALE_STATUS_LABEL } from '../../shared/labels.js';
+import { useSubmitLock } from '../../shared/use-submit-lock.js';
 
 interface SaleRow {
   id: string;
@@ -94,6 +95,7 @@ export function SalesPage() {
   const [products, setProducts] = useState<{ id: string; name: string; salePrice: number }[]>([]);
   const [clients, setClients] = useState<{ id: string; fullName: string }[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const { submitting, runLocked } = useSubmitLock();
 
   const [openNewSale, setOpenNewSale] = useState(false);
   const [receiptModal, setReceiptModal] = useState<ReceiptData | null>(null);
@@ -186,68 +188,74 @@ export function SalesPage() {
       payments.length > 0 ? payments : Number(payAmount) > 0 ? [{ method: payMethod, amount: Number(payAmount) }] : [];
     const client = clients.find((c) => c.id === clientId);
 
-    try {
-      const res = await apiRequest<{ receipt: ReceiptData }>('/api/sales', {
-        method: 'POST',
-        idempotencyKey: newIdempotencyKey(),
-        body: JSON.stringify({
-          clientId: clientId || undefined,
-          clientName: client?.fullName,
-          items: itemsToSend,
-          discountAmount: Number(discount || 0),
-          payments: paymentsToSend,
-        }),
-      });
-      setOpenNewSale(false);
-      setCart([]);
-      setPayments([]);
-      setDiscount('0');
-      setReceiptModal(res.receipt);
-      await load();
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Error al registrar venta.');
-    }
+    await runLocked(async () => {
+      try {
+        const res = await apiRequest<{ receipt: ReceiptData }>('/api/sales', {
+          method: 'POST',
+          idempotencyKey: newIdempotencyKey(),
+          body: JSON.stringify({
+            clientId: clientId || undefined,
+            clientName: client?.fullName,
+            items: itemsToSend,
+            discountAmount: Number(discount || 0),
+            payments: paymentsToSend,
+          }),
+        });
+        setOpenNewSale(false);
+        setCart([]);
+        setPayments([]);
+        setDiscount('0');
+        setReceiptModal(res.receipt);
+        void load();
+      } catch (err) {
+        setError(err instanceof ApiClientError ? err.message : 'Error al registrar venta.');
+      }
+    });
   };
 
   const handleCollectPayment = async (e: FormEvent) => {
     e.preventDefault();
     if (!collectSale) return;
     setError(null);
-    try {
-      await apiRequest(`/api/sales/${collectSale.id}/payments`, {
-        method: 'POST',
-        idempotencyKey: newIdempotencyKey(),
-        body: JSON.stringify({
-          month: collectSale.createdAt.slice(0, 7),
-          payments: [{ method: collectMethod, amount: Number(collectAmount) }],
-        }),
-      });
-      setCollectSale(null);
-      await load();
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Error al registrar cobro.');
-    }
+    await runLocked(async () => {
+      try {
+        await apiRequest(`/api/sales/${collectSale.id}/payments`, {
+          method: 'POST',
+          idempotencyKey: newIdempotencyKey(),
+          body: JSON.stringify({
+            month: collectSale.createdAt.slice(0, 7),
+            payments: [{ method: collectMethod, amount: Number(collectAmount) }],
+          }),
+        });
+        setCollectSale(null);
+        void load();
+      } catch (err) {
+        setError(err instanceof ApiClientError ? err.message : 'Error al registrar cobro.');
+      }
+    });
   };
 
   const handleCancelSale = async (e: FormEvent) => {
     e.preventDefault();
     if (!cancelSaleTarget) return;
     setError(null);
-    try {
-      await apiRequest(`/api/sales/${cancelSaleTarget.id}/cancel`, {
-        method: 'POST',
-        idempotencyKey: newIdempotencyKey(),
-        body: JSON.stringify({
-          month: cancelSaleTarget.createdAt.slice(0, 7),
-          reason: cancelReason,
-        }),
-      });
-      setCancelSaleTarget(null);
-      setCancelReason('');
-      await load();
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Error al anular venta.');
-    }
+    await runLocked(async () => {
+      try {
+        await apiRequest(`/api/sales/${cancelSaleTarget.id}/cancel`, {
+          method: 'POST',
+          idempotencyKey: newIdempotencyKey(),
+          body: JSON.stringify({
+            month: cancelSaleTarget.createdAt.slice(0, 7),
+            reason: cancelReason,
+          }),
+        });
+        setCancelSaleTarget(null);
+        setCancelReason('');
+        void load();
+      } catch (err) {
+        setError(err instanceof ApiClientError ? err.message : 'Error al anular venta.');
+      }
+    });
   };
 
   const handleOpenReceipt = async (saleId: string) => {
@@ -473,7 +481,9 @@ export function SalesPage() {
             )}
           </div>
 
-          <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>Confirmar Venta</button>
+          <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={submitting}>
+            {submitting ? 'Procesando...' : 'Confirmar Venta'}
+          </button>
         </form>
       </Modal>
 
@@ -487,7 +497,9 @@ export function SalesPage() {
             </select>
           </div>
           <div className="field"><label>Monto a cobrar (máx ${collectSale?.balanceDue.toLocaleString()})</label><input type="number" min="1" max={collectSale?.balanceDue} value={collectAmount} onChange={(e) => setCollectAmount(e.target.value)} required /></div>
-          <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>Registrar Cobro</button>
+          <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={submitting}>
+            {submitting ? 'Guardando...' : 'Registrar Cobro'}
+          </button>
         </form>
       </Modal>
 
@@ -495,7 +507,9 @@ export function SalesPage() {
         <form onSubmit={handleCancelSale}>
           {error && <div className="alert-error">{error}</div>}
           <div className="field"><label>Motivo de anulación (obligatorio)</label><textarea value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} minLength={3} required /></div>
-          <button type="submit" className="btn btn-danger" style={{ width: '100%' }}>Confirmar Anulación y Revertir</button>
+          <button type="submit" className="btn btn-danger" style={{ width: '100%' }} disabled={submitting}>
+            {submitting ? 'Anulando...' : 'Confirmar Anulación y Revertir'}
+          </button>
         </form>
       </Modal>
 
