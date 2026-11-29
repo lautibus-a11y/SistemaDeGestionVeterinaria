@@ -7,6 +7,7 @@ import {
 import { IconCalendar, IconPaw, IconPlus, PageHeader } from '../../components/Icons.js';
 import { Modal, SearchInput } from '../../components/ui.js';
 import { ApiClientError, apiFetchBlob, apiRequest } from '../../shared/api-client.js';
+import { useSubmitLock } from '../../shared/use-submit-lock.js';
 import {
   APPOINTMENT_STATUS_BADGE,
   APPOINTMENT_STATUS_LABEL,
@@ -91,6 +92,7 @@ export function VeterinaryPage() {
   const [appointments, setAppointments] = useState<AppointmentItem[]>([]);
   const [selectedPet, setSelectedPet] = useState<ClinicalRecord | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const { submitting, runLocked } = useSubmitLock();
 
   const [modal, setModal] = useState<
     | 'client'
@@ -208,43 +210,47 @@ export function VeterinaryPage() {
   const handleCreateClient = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
-    try {
-      await apiRequest('/api/veterinary/clients', {
-        method: 'POST',
-        body: JSON.stringify({
-          fullName: clientName,
-          phone: clientPhone,
-          documentNumber: clientDoc || undefined,
-        }),
-      });
-      setClientName('');
-      setClientPhone('');
-      setClientDoc('');
-      setModal(null);
-      await loadAll();
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Error al crear cliente.');
-    }
+    await runLocked(async () => {
+      try {
+        await apiRequest('/api/veterinary/clients', {
+          method: 'POST',
+          body: JSON.stringify({
+            fullName: clientName,
+            phone: clientPhone,
+            documentNumber: clientDoc || undefined,
+          }),
+        });
+        setClientName('');
+        setClientPhone('');
+        setClientDoc('');
+        setModal(null);
+        await loadAll();
+      } catch (err) {
+        setError(err instanceof ApiClientError ? err.message : 'Error al crear cliente.');
+      }
+    });
   };
 
   const handleEditClient = async (e: FormEvent) => {
     e.preventDefault();
     if (!editingClientId) return;
     setError(null);
-    try {
-      await apiRequest(`/api/veterinary/clients/${editingClientId}`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          fullName: clientName,
-          phone: clientPhone,
-          documentNumber: clientDoc || undefined,
-        }),
-      });
-      setModal(null);
-      await loadAll();
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Error al actualizar cliente.');
-    }
+    await runLocked(async () => {
+      try {
+        await apiRequest(`/api/veterinary/clients/${editingClientId}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            fullName: clientName,
+            phone: clientPhone,
+            documentNumber: clientDoc || undefined,
+          }),
+        });
+        setModal(null);
+        await loadAll();
+      } catch (err) {
+        setError(err instanceof ApiClientError ? err.message : 'Error al actualizar cliente.');
+      }
+    });
   };
 
   const handleCreatePet = async (e: FormEvent) => {
@@ -903,7 +909,9 @@ export function VeterinaryPage() {
           <div className="field"><label>Nombre completo</label><input value={clientName} onChange={(e) => setClientName(e.target.value)} minLength={2} required /></div>
           <div className="field"><label>Teléfono (mínimo 4 caracteres)</label><input value={clientPhone} onChange={(e) => setClientPhone(e.target.value)} minLength={4} required /></div>
           <div className="field"><label>Documento (opcional)</label><input value={clientDoc} onChange={(e) => setClientDoc(e.target.value)} /></div>
-          <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>Guardar Cliente</button>
+          <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={submitting}>
+            {submitting ? 'Guardando...' : 'Guardar Cliente'}
+          </button>
         </form>
       </Modal>
 
@@ -913,7 +921,9 @@ export function VeterinaryPage() {
           <div className="field"><label>Nombre completo</label><input value={clientName} onChange={(e) => setClientName(e.target.value)} minLength={2} required /></div>
           <div className="field"><label>Teléfono</label><input value={clientPhone} onChange={(e) => setClientPhone(e.target.value)} minLength={4} required /></div>
           <div className="field"><label>Documento</label><input value={clientDoc} onChange={(e) => setClientDoc(e.target.value)} /></div>
-          <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>Actualizar Cliente</button>
+          <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={submitting}>
+            {submitting ? 'Guardando...' : 'Actualizar Cliente'}
+          </button>
         </form>
       </Modal>
 
