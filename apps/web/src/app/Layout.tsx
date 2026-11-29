@@ -41,7 +41,7 @@ export function Layout() {
     },
     {
       to: '/veterinary',
-      label: 'Clínica y Turnos',
+      label: 'Clínica y Calendario',
       shortLabel: 'Clínica',
       icon: <IconPaw size={18} />,
       show: can(PERMISSIONS.VET_READ),

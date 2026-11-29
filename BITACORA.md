@@ -1,5 +1,27 @@
 # Bitácora de Cambios Seguros
 
+## Cambio 2026-11-29 (8): Calendario, ficha extendida de pacientes, categorías navegables y POS multi-concepto
+
+### Alcance e Impacto
+- `apps/api/src/modules/veterinary/`: `PetIndexEntry` ampliado con `breed`, `estimatedAgeMonths`, `lastWeightKg`, `photoKey`; endpoints `POST/GET /pets/:id/photo` en R2 privado; `weightKg` opcional en alta/edición de mascota.
+- `apps/api/src/modules/sales/application/sales.service.ts`: Validación obligatoria de `referenceId` en ítems `PRODUCT` y consolidación de cantidades por `productId` para garantizar descuento exacto de inventario.
+- `apps/web/src/components/{PetAvatar,CalendarGrid}.tsx` y `VeterinaryPage.tsx`: Renombrado Agenda → **Calendario** con navegación mensual, buscador dinámico de clientes + selector de paciente al agendar, estados limitados a Confirmado/Cancelado y visualización completa de cliente/paciente.
+- `apps/web/src/modules/inventory/InventoryPage.tsx`: Categorías clicables con vista filtrada de productos y columna Categoría en Catálogo.
+- `apps/web/src/modules/sales/SalesPage.tsx`: Modal multi-concepto (servicios + productos), cálculo automático de subtotales/total, validación de stock disponible y descuento inmediato.
+
+### Análisis de riesgos y mitigaciones
+
+| Riesgo identificado | Probabilidad | Impacto | Nivel | Mitigación |
+|---|---:|---:|---|---|
+| Productos sin `referenceId` saltando descuento de stock | 2 | 5 | 10 - Alto | Validación estricta en `SalesService.createSale` (`400 Bad Request`) y en UI |
+| Incompatibilidad con `pets-index.json` existente | 1 | 4 | 4 - Bajo | Nuevos campos en `PetIndexEntry` son opcionales |
+| Fuga de memoria por `URL.createObjectURL` en fotos | 2 | 2 | 4 - Bajo | Limpieza en `useEffect` (`URL.revokeObjectURL`) dentro de `PetAvatar` |
+
+**Riesgo residual:** Bajo.
+**Plan de recuperación:** Revertir el commit vía Git; los datos históricos en R2 son 100% compatibles.
+
+---
+
 ## Cambio 2026-11-28 (7): Traducción completa de estados y etiquetas de UI al español
 
 ### Alcance e Impacto

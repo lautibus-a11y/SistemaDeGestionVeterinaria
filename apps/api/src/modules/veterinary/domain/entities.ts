@@ -38,6 +38,10 @@ export interface PetIndexEntry {
   id: string;
   name: string;
   species: PetSpecies;
+  breed?: string;
+  estimatedAgeMonths?: number;
+  lastWeightKg?: number;
+  photoKey?: string;
   clientIds: string[];
   isActive: boolean;
 }

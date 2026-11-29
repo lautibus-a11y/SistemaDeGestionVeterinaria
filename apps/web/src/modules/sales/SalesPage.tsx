@@ -1,6 +1,6 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { PaymentMethod, SaleItemType } from '@vet/shared';
-import { IconPlus, IconReceipt, PageHeader } from '../../components/Icons.js';
+import { IconClose, IconPlus, IconReceipt, PageHeader } from '../../components/Icons.js';
 import { Modal } from '../../components/ui.js';
 import { ApiClientError, apiRequest, newIdempotencyKey } from '../../shared/api-client.js';
 import { labelOf, PAYMENT_METHOD_LABEL, SALE_STATUS_LABEL } from '../../shared/labels.js';
@@ -22,6 +22,13 @@ interface ReceivableRow {
   clientName?: string;
   totalDebt: number;
   openSaleIds: string[];
+}
+
+interface ProductOption {
+  id: string;
+  name: string;
+  salePrice: number;
+  stock: number;
 }
 
 interface CartItem {
@@ -92,7 +99,7 @@ export function SalesPage() {
   const [tab, setTab] = useState<'sales' | 'receivables'>('sales');
   const [sales, setSales] = useState<SaleRow[]>([]);
   const [receivables, setReceivables] = useState<ReceivableRow[]>([]);
-  const [products, setProducts] = useState<{ id: string; name: string; salePrice: number }[]>([]);
+  const [products, setProducts] = useState<ProductOption[]>([]);
   const [clients, setClients] = useState<{ id: string; fullName: string }[]>([]);
   const [error, setError] = useState<string | null>(null);
   const { submitting, runLocked } = useSubmitLock();
@@ -106,14 +113,14 @@ export function SalesPage() {
   const [cart, setCart] = useState<CartItem[]>([]);
   const [payments, setPayments] = useState<PaymentDraft[]>([]);
   const [discount, setDiscount] = useState('0');
-  const [itemType, setItemType] = useState<SaleItemType>('PRODUCT');
+  const [itemType, setItemType] = useState<SaleItemType>('CONSULTATION');
   const [productId, setProductId] = useState('');
   const [description, setDescription] = useState('Consulta Veterinaria');
   const [qty, setQty] = useState('1');
   const [unitPrice, setUnitPrice] = useState('10000');
   const [clientId, setClientId] = useState('');
   const [payMethod, setPayMethod] = useState<PaymentMethod>('CASH');
-  const [payAmount, setPayAmount] = useState('0');
+  const [payAmount, setPayAmount] = useState('');
 
   // Collect / Cancel
   const [collectMethod, setCollectMethod] = useState<PaymentMethod>('CASH');
@@ -127,7 +134,7 @@ export function SalesPage() {
       const [sRes, recRes, cRes, cliRes] = await Promise.all([
         apiRequest<{ sales: SaleRow[] }>(`/api/sales?month=${month}`),
         apiRequest<{ receivables: ReceivableRow[] }>('/api/sales/receivables'),
-        apiRequest<{ products: { id: string; name: string; salePrice: number }[] }>('/api/inventory/catalog'),
+        apiRequest<{ products: ProductOption[] }>('/api/inventory/catalog'),
         apiRequest<{ clients: { id: string; fullName: string }[] }>('/api/veterinary/clients'),
       ]);
       setSales(sRes.sales);
@@ -143,8 +150,36 @@ export function SalesPage() {
     void load();
   }, []);
 
+  const productMap = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
+
+  const handleTypeChange = (nextType: SaleItemType) => {
+    setItemType(nextType);
+    setError(null);
+    if (nextType === 'PRODUCT') {
+      const first = products[0];
+      if (first) {
+        setProductId(first.id);
+        setDescription(first.name);
+        setUnitPrice(String(first.salePrice));
+      } else {
+        setProductId('');
+        setDescription('');
+        setUnitPrice('0');
+      }
+    } else if (nextType === 'CONSULTATION') {
+      setProductId('');
+      setDescription('Consulta Veterinaria');
+      setUnitPrice('10000');
+    } else {
+      setProductId('');
+      setDescription('Tratamiento');
+      setUnitPrice('5000');
+    }
+  };
+
   const handleProductChange = (id: string) => {
     setProductId(id);
+    setError(null);
     const found = products.find((p) => p.id === id);
     if (found) {
       setDescription(found.name);
@@ -152,59 +187,147 @@ export function SalesPage() {
     }
   };
 
+  const getProductQtyInCart = (id: string) =>
+    cart
+      .filter((c) => c.itemType === 'PRODUCT' && c.referenceId === id)
+      .reduce((sum, c) => sum + c.quantity, 0);
+
   const addToCart = () => {
-    if (!description.trim() || Number(qty) <= 0) return;
+    setError(null);
+    const parsedQty = Number(qty);
+    const parsedPrice = Number(unitPrice);
+    if (!description.trim() || parsedQty <= 0 || parsedPrice < 0) {
+      setError('Completá descripción, cantidad mayor a 0 y precio válido.');
+      return;
+    }
+
+    if (itemType === 'PRODUCT') {
+      if (!productId) {
+        setError('Seleccioná un producto válido.');
+        return;
+      }
+      const prod = productMap.get(productId);
+      const alreadyInCart = getProductQtyInCart(productId);
+      if (prod && alreadyInCart + parsedQty > prod.stock) {
+        setError(
+          `Stock insuficiente para "${prod.name}" (disponible: ${prod.stock}, en carrito: ${alreadyInCart}).`
+        );
+        return;
+      }
+      const existingIdx = cart.findIndex(
+        (c) => c.itemType === 'PRODUCT' && c.referenceId === productId && c.unitPrice === parsedPrice
+      );
+      if (existingIdx >= 0) {
+        setCart((prev) =>
+          prev.map((item, i) =>
+            i === existingIdx ? { ...item, quantity: item.quantity + parsedQty } : item
+          )
+        );
+        setQty('1');
+        return;
+      }
+    }
+
     setCart((prev) => [
       ...prev,
       {
         itemType,
         referenceId: itemType === 'PRODUCT' ? productId : undefined,
         description: description.trim(),
-        quantity: Number(qty),
-        unitPrice: Number(unitPrice),
+        quantity: parsedQty,
+        unitPrice: parsedPrice,
       },
     ]);
+    setQty('1');
+  };
+
+  const updateCartItemQty = (idx: number, nextQty: number) => {
+    if (nextQty <= 0) {
+      setCart((prev) => prev.filter((_, i) => i !== idx));
+      return;
+    }
+    const target = cart[idx];
+    if (target?.itemType === 'PRODUCT' && target.referenceId) {
+      const prod = productMap.get(target.referenceId);
+      const otherQty = cart.reduce(
+        (sum, c, i) =>
+          i !== idx && c.itemType === 'PRODUCT' && c.referenceId === target.referenceId
+            ? sum + c.quantity
+            : sum,
+        0
+      );
+      if (prod && otherQty + nextQty > prod.stock) {
+        setError(`Stock insuficiente para "${prod.name}" (disponible: ${prod.stock}).`);
+        return;
+      }
+    }
+    setError(null);
+    setCart((prev) => prev.map((item, i) => (i === idx ? { ...item, quantity: nextQty } : item)));
+  };
+
+  const removeCartItem = (idx: number) => {
+    setError(null);
+    setCart((prev) => prev.filter((_, i) => i !== idx));
   };
 
   const addPayment = () => {
     const amt = Number(payAmount);
     if (amt <= 0) return;
     setPayments((prev) => [...prev, { method: payMethod, amount: amt }]);
-    setPayAmount('0');
+    setPayAmount('');
   };
 
-  const subtotal = cart.reduce((acc, i) => acc + i.quantity * i.unitPrice, 0);
-  const totalPreview = Math.max(0, subtotal - Number(discount || 0));
-  const totalPaid = payments.reduce((acc, p) => acc + p.amount, 0);
+  const subtotal = useMemo(
+    () => cart.reduce((acc, i) => acc + Math.round(i.quantity * i.unitPrice * 100) / 100, 0),
+    [cart]
+  );
+  const totalGeneral = Math.max(0, Math.round((subtotal - Number(discount || 0)) * 100) / 100);
+  const totalPaidDraft = payments.reduce((acc, p) => acc + p.amount, 0);
 
   const handleCreateSale = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
-    const itemsToSend =
-      cart.length > 0
-        ? cart
-        : [{ itemType, referenceId: itemType === 'PRODUCT' ? productId : undefined, description, quantity: Number(qty), unitPrice: Number(unitPrice) }];
+    if (cart.length === 0) {
+      setError('Agregá al menos un producto o servicio al detalle antes de confirmar.');
+      return;
+    }
+    const effectivePayAmount = payAmount.trim() === '' ? totalGeneral : Number(payAmount);
     const paymentsToSend =
-      payments.length > 0 ? payments : Number(payAmount) > 0 ? [{ method: payMethod, amount: Number(payAmount) }] : [];
+      payments.length > 0
+        ? payments
+        : effectivePayAmount > 0
+          ? [{ method: payMethod, amount: effectivePayAmount }]
+          : [];
     const client = clients.find((c) => c.id === clientId);
 
     await runLocked(async () => {
       try {
-        const res = await apiRequest<{ receipt: ReceiptData }>('/api/sales', {
+        const res = await apiRequest<{ sale: SaleRow; receipt: ReceiptData }>('/api/sales', {
           method: 'POST',
           idempotencyKey: newIdempotencyKey(),
           body: JSON.stringify({
             clientId: clientId || undefined,
             clientName: client?.fullName,
-            items: itemsToSend,
+            items: cart,
             discountAmount: Number(discount || 0),
             payments: paymentsToSend,
           }),
         });
+        setSales((prev) => [res.sale, ...prev]);
+        // Deduct locally immediately for instant feedback
+        setProducts((prev) =>
+          prev.map((p) => {
+            const soldQty = cart
+              .filter((c) => c.itemType === 'PRODUCT' && c.referenceId === p.id)
+              .reduce((sum, c) => sum + c.quantity, 0);
+            return soldQty > 0 ? { ...p, stock: Math.max(0, p.stock - soldQty) } : p;
+          })
+        );
         setOpenNewSale(false);
         setCart([]);
         setPayments([]);
         setDiscount('0');
+        setPayAmount('');
         setReceiptModal(res.receipt);
         void load();
       } catch (err) {
@@ -301,7 +424,13 @@ export function SalesPage() {
             type="button"
             className="btn btn-primary"
             onClick={() => {
-              setError(null); setCart([]); setPayments([]); setOpenNewSale(true);
+              setError(null);
+              setCart([]);
+              setPayments([]);
+              setDiscount('0');
+              setPayAmount('');
+              handleTypeChange('CONSULTATION');
+              setOpenNewSale(true);
             }}
           >
             <IconPlus size={16} /> <span>Nueva Venta</span>
@@ -408,80 +537,139 @@ export function SalesPage() {
       <Modal open={openNewSale} title="Registrar Venta" onClose={() => setOpenNewSale(false)}>
         <form onSubmit={handleCreateSale}>
           {error && <div className="alert-error">{error}</div>}
-          <div className="grid-2">
-            <div className="field">
-              <label>Tipo</label>
-              <select value={itemType} onChange={(e) => setItemType(e.target.value as SaleItemType)}>
-                <option value="PRODUCT">Producto</option><option value="CONSULTATION">Consulta</option><option value="TREATMENT">Tratamiento</option>
-              </select>
+
+          <div className="field">
+            <label>Cliente (obligatorio si queda saldo)</label>
+            <select value={clientId} onChange={(e) => setClientId(e.target.value)}>
+              <option value="">Consumidor final</option>
+              {clients.map((c) => (<option key={c.id} value={c.id}>{c.fullName}</option>))}
+            </select>
+          </div>
+
+          <div className="card" style={{ background: 'var(--surface-subtle)', marginBottom: '0.9rem', padding: '0.85rem' }}>
+            <div style={{ fontWeight: 700, fontSize: '0.88rem', marginBottom: '0.6rem' }}>
+              Agregar concepto (servicios o productos)
             </div>
-            {itemType === 'PRODUCT' && (
+            <div className="grid-2">
               <div className="field">
-                <label>Producto</label>
-                <select value={productId} onChange={(e) => handleProductChange(e.target.value)}>
-                  <option value="">Seleccionar...</option>
-                  {products.map((p) => (<option key={p.id} value={p.id}>{p.name} (${p.salePrice})</option>))}
+                <label>Tipo</label>
+                <select value={itemType} onChange={(e) => handleTypeChange(e.target.value as SaleItemType)}>
+                  <option value="CONSULTATION">Consulta</option>
+                  <option value="TREATMENT">Tratamiento</option>
+                  <option value="PRODUCT">Producto</option>
+                  <option value="OTHER">Otro servicio</option>
                 </select>
               </div>
-            )}
+              {itemType === 'PRODUCT' && (
+                <div className="field">
+                  <label>Producto</label>
+                  <select value={productId} onChange={(e) => handleProductChange(e.target.value)}>
+                    <option value="">Seleccionar...</option>
+                    {products.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} (${p.salePrice} · Stock: {p.stock})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+            <div className="field"><label>Descripción</label><input value={description} onChange={(e) => setDescription(e.target.value)} /></div>
+            <div className="grid-2">
+              <div className="field"><label>Cantidad</label><input type="number" min="1" value={qty} onChange={(e) => setQty(e.target.value)} /></div>
+              <div className="field"><label>Precio Unitario</label><input type="number" min="0" value={unitPrice} onChange={(e) => setUnitPrice(e.target.value)} /></div>
+            </div>
+            <button type="button" className="btn btn-secondary btn-sm" style={{ width: '100%' }} onClick={addToCart}>
+              <IconPlus size={14} /> <span>Agregar a la venta</span>
+            </button>
           </div>
-          <div className="field"><label>Descripción</label><input value={description} onChange={(e) => setDescription(e.target.value)} /></div>
-          <div className="grid-2">
-            <div className="field"><label>Cantidad</label><input type="number" min="1" value={qty} onChange={(e) => setQty(e.target.value)} /></div>
-            <div className="field"><label>Precio Unitario</label><input type="number" min="0" value={unitPrice} onChange={(e) => setUnitPrice(e.target.value)} /></div>
-          </div>
-          <button type="button" className="btn btn-secondary btn-sm" style={{ marginBottom: '0.85rem' }} onClick={addToCart}>
-            + Agregar al carrito ({cart.length})
-          </button>
 
           {cart.length > 0 && (
-            <div className="card" style={{ background: 'var(--surface-subtle)', marginBottom: '0.85rem', padding: '0.65rem' }}>
-              {cart.map((c, idx) => (
-                <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', padding: '2px 0' }}>
-                  <span>{c.quantity}x {c.description}</span>
-                  <span>${(c.quantity * c.unitPrice).toLocaleString()}</span>
-                </div>
-              ))}
+            <div className="card" style={{ marginBottom: '0.9rem', padding: '0.75rem' }}>
+              <div style={{ fontWeight: 700, fontSize: '0.85rem', marginBottom: '0.45rem' }}>
+                Detalle de la venta ({cart.length})
+              </div>
+              <div style={{ display: 'grid', gap: '0.45rem' }}>
+                {cart.map((c, idx) => (
+                  <div
+                    key={idx}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '0.5rem',
+                      paddingBottom: '0.4rem',
+                      borderBottom: idx < cart.length - 1 ? '1px solid var(--border)' : 'none',
+                      fontSize: '0.84rem',
+                    }}
+                  >
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontWeight: 600 }}>{c.description}</div>
+                      <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                        ${c.unitPrice.toLocaleString()} c/u · {c.itemType === 'PRODUCT' ? 'Producto' : 'Servicio'}
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => updateCartItemQty(idx, c.quantity - 1)}>-</button>
+                      <span style={{ minWidth: 22, textAlign: 'center', fontWeight: 600 }}>{c.quantity}</span>
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => updateCartItemQty(idx, c.quantity + 1)}>+</button>
+                      <strong style={{ minWidth: 68, textAlign: 'right' }}>
+                        ${(c.quantity * c.unitPrice).toLocaleString()}
+                      </strong>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        aria-label="Eliminar ítem"
+                        onClick={() => removeCartItem(idx)}
+                      >
+                        <IconClose size={14} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 
           <div className="grid-2">
-            <div className="field">
-              <label>Cliente (obligatorio si queda saldo)</label>
-              <select value={clientId} onChange={(e) => setClientId(e.target.value)}>
-                <option value="">Consumidor final</option>
-                {clients.map((c) => (<option key={c.id} value={c.id}>{c.fullName}</option>))}
-              </select>
-            </div>
             <div className="field"><label>Descuento</label><input type="number" min="0" value={discount} onChange={(e) => setDiscount(e.target.value)} /></div>
-          </div>
-
-          <div className="grid-2">
             <div className="field">
               <label>Método de Pago</label>
               <select value={payMethod} onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}>
                 <option value="CASH">Efectivo</option><option value="DEBIT">Débito</option><option value="CREDIT">Crédito</option><option value="TRANSFER">Transferencia</option>
               </select>
             </div>
-            <div className="field"><label>Monto</label><input type="number" min="0" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} /></div>
+          </div>
+
+          <div className="field">
+            <label>Monto Abonado (vacío = cobra el total ${totalGeneral.toLocaleString()})</label>
+            <input
+              type="number"
+              min="0"
+              placeholder={String(totalGeneral)}
+              value={payAmount}
+              onChange={(e) => setPayAmount(e.target.value)}
+            />
           </div>
           <button type="button" className="btn btn-secondary btn-sm" style={{ marginBottom: '0.85rem' }} onClick={addPayment}>
-            + Agregar pago parcial ({payments.length})
+            + Combinar otro método de pago ({payments.length})
           </button>
 
-          <div className="card" style={{ background: 'var(--surface-subtle)', marginBottom: '1rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
-              <span>Total Carrito</span>
-              <span>${(cart.length > 0 ? totalPreview : Math.max(0, Number(qty) * Number(unitPrice) - Number(discount || 0))).toLocaleString()}</span>
+          <div className="card" style={{ background: 'var(--primary-soft)', borderColor: 'var(--primary-border)', marginBottom: '1rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem' }}>
+              <span>Subtotal</span><span>${subtotal.toLocaleString()}</span>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, fontSize: '1.05rem', marginTop: 4 }}>
+              <span>Total General</span><span>${totalGeneral.toLocaleString()}</span>
             </div>
             {payments.length > 0 && (
-              <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-                Pagos cargados: ${totalPaid.toLocaleString()}
+              <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: 4 }}>
+                Pagos combinados: ${totalPaidDraft.toLocaleString()}
               </div>
             )}
           </div>
 
-          <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={submitting}>
+          <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={submitting || cart.length === 0}>
             {submitting ? 'Procesando...' : 'Confirmar Venta'}
           </button>
         </form>

@@ -22,6 +22,7 @@ const petSchema = z.object({
   sex: z.enum(['M', 'F', 'UNKNOWN']),
   birthDate: z.string().optional(),
   estimatedAgeMonths: z.number().int().min(0).max(480).optional(),
+  weightKg: z.number().positive().max(300).optional(),
   color: z.string().max(60).optional(),
   isNeutered: z.boolean().optional(),
   microchip: z.string().max(60).optional(),
@@ -152,6 +153,39 @@ export function createVeterinaryRoutes(
     const body = await parseJsonBody(c, petSchema.partial().extend({ isActive: z.boolean().optional() }));
     const pet = await getService(c).updatePet(c.get('authUser')!, c.req.param('id'), body);
     return c.json({ pet });
+  });
+
+  app.post('/pets/:id/photo', requirePermission(PERMISSIONS.VET_PETS_WRITE), async (c) => {
+    const form = await c.req.formData();
+    const fileEntry = form.get('file') as unknown;
+    if (
+      !fileEntry ||
+      typeof fileEntry === 'string' ||
+      typeof (fileEntry as { arrayBuffer?: unknown }).arrayBuffer !== 'function'
+    ) {
+      throw AppError.badRequest('Debe adjuntar una imagen en el campo "file".');
+    }
+    const uploadedFile = fileEntry as {
+      name: string;
+      type: string;
+      arrayBuffer: () => Promise<ArrayBuffer>;
+    };
+    const pet = await getService(c).uploadPetPhoto(c.get('authUser')!, c.req.param('id'), {
+      name: uploadedFile.name,
+      type: uploadedFile.type,
+      data: await uploadedFile.arrayBuffer(),
+    });
+    return c.json({ pet });
+  });
+
+  app.get('/pets/:id/photo', requirePermission(PERMISSIONS.VET_READ), async (c) => {
+    const bin = await getService(c).getPetPhotoBinary(c.req.param('id'));
+    return new Response(bin.body, {
+      headers: {
+        'Content-Type': bin.contentType,
+        'Cache-Control': 'private, max-age=300',
+      },
+    });
   });
 
   app.get('/pets/:id/clinical-record', requirePermission(PERMISSIONS.VET_READ), async (c) => {

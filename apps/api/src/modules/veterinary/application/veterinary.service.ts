@@ -154,6 +154,7 @@ export class VeterinaryService {
       sex: PetSex;
       birthDate?: string;
       estimatedAgeMonths?: number;
+      weightKg?: number;
       color?: string;
       isNeutered?: boolean;
       microchip?: string;
@@ -190,11 +191,25 @@ export class VeterinaryService {
       createdBy: actor.userId,
     };
 
+    const weights: WeightEntry[] =
+      input.weightKg !== undefined && input.weightKg > 0
+        ? [
+            {
+              id: generateId(),
+              petId: pet.id,
+              recordedAt: now,
+              weightKg: input.weightKg,
+              source: 'MANUAL',
+              recordedBy: actor.userId,
+            },
+          ]
+        : [];
+
     const bundle: PetSheetBundle = {
       pet,
       vaccinations: [],
       dewormings: [],
-      weights: [],
+      weights,
       attachments: [],
     };
     await this.repo.savePetBundle(bundle);
@@ -210,7 +225,7 @@ export class VeterinaryService {
   }
 
   async updatePet(
-    _actor: AuthUserContext,
+    actor: AuthUserContext,
     petId: string,
     patch: Partial<{
       name: string;
@@ -219,6 +234,7 @@ export class VeterinaryService {
       sex: PetSex;
       birthDate: string;
       estimatedAgeMonths: number;
+      weightKg: number;
       color: string;
       isNeutered: boolean;
       microchip: string;
@@ -239,14 +255,64 @@ export class VeterinaryService {
         }
       }
     }
+    const { weightKg, ...petPatch } = patch;
     bundle.pet = {
       ...bundle.pet,
-      ...patch,
+      ...petPatch,
+      version: bundle.pet.version + 1,
+      updatedAt: nowIso(),
+    };
+    if (weightKg !== undefined && weightKg > 0) {
+      bundle.weights.unshift({
+        id: generateId(),
+        petId,
+        recordedAt: nowIso(),
+        weightKg,
+        source: 'MANUAL',
+        recordedBy: actor.userId,
+      });
+    }
+    await this.repo.savePetBundle(bundle);
+    return bundle.pet;
+  }
+
+  async uploadPetPhoto(
+    _actor: AuthUserContext,
+    petId: string,
+    file: { name: string; type: string; data: ArrayBuffer }
+  ): Promise<Pet> {
+    const bundle = await this.repo.getPetBundle(petId);
+    if (!bundle) throw AppError.notFound('Mascota no encontrada.');
+
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      throw AppError.badRequest('Formato de imagen no permitido (solo JPEG, PNG o WEBP).');
+    }
+    if (file.data.byteLength > 5 * 1024 * 1024) {
+      throw AppError.badRequest('La fotografía supera el límite de 5 MB.');
+    }
+
+    const ext = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
+    const r2Key = `media/pets/${petId}/photo.${ext}`;
+    await this.repo.saveBinaryAttachment(r2Key, file.data, file.type);
+
+    bundle.pet = {
+      ...bundle.pet,
+      photoKey: r2Key,
       version: bundle.pet.version + 1,
       updatedAt: nowIso(),
     };
     await this.repo.savePetBundle(bundle);
     return bundle.pet;
+  }
+
+  async getPetPhotoBinary(petId: string) {
+    const bundle = await this.repo.getPetBundle(petId);
+    if (!bundle || !bundle.pet.photoKey) {
+      throw AppError.notFound('Fotografía no encontrada.');
+    }
+    const bin = await this.repo.getBinaryAttachment(bundle.pet.photoKey);
+    if (!bin) throw AppError.notFound('Archivo de fotografía no encontrado.');
+    return bin;
   }
 
   async getClinicalRecord(petId: string, year = currentYear()) {

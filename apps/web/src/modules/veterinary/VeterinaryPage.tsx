@@ -1,19 +1,17 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react';
-import {
-  AppointmentStatus,
-  PetSpecies,
-  VALID_APPOINTMENT_TRANSITIONS,
-} from '@vet/shared';
+import { AppointmentStatus, PetSpecies } from '@vet/shared';
+import { CalendarGrid, shiftYearMonth } from '../../components/CalendarGrid.js';
 import { IconCalendar, IconPaw, IconPlus, PageHeader } from '../../components/Icons.js';
+import { PetAvatar } from '../../components/PetAvatar.js';
 import { Modal, SearchInput } from '../../components/ui.js';
 import { ApiClientError, apiFetchBlob, apiRequest } from '../../shared/api-client.js';
-import { useSubmitLock } from '../../shared/use-submit-lock.js';
 import {
   APPOINTMENT_STATUS_BADGE,
   APPOINTMENT_STATUS_LABEL,
   labelOf,
   WEIGHT_SOURCE_LABEL,
 } from '../../shared/labels.js';
+import { useSubmitLock } from '../../shared/use-submit-lock.js';
 
 interface ClientItem {
   id: string;
@@ -27,12 +25,16 @@ interface PetItem {
   id: string;
   name: string;
   species: PetSpecies;
+  breed?: string;
+  estimatedAgeMonths?: number;
+  lastWeightKg?: number;
+  photoKey?: string;
   clientIds: string[];
   isActive: boolean;
 }
 
 interface ClinicalRecord {
-  pet: PetItem & { breed?: string; allergies: string[] };
+  pet: PetItem & { allergies: string[] };
   consultations: {
     id: string;
     date: string;
@@ -81,14 +83,24 @@ const SPECIES_LABEL: Record<PetSpecies, string> = {
   OTHER: 'Otro',
 };
 
+function formatAge(months?: number): string {
+  if (months === undefined || months === null) return '—';
+  if (months < 12) return `${months} ${months === 1 ? 'mes' : 'meses'}`;
+  const years = Math.floor(months / 12);
+  const rem = months % 12;
+  return rem > 0 ? `${years}a ${rem}m` : `${years} ${years === 1 ? 'año' : 'años'}`;
+}
+
 export function VeterinaryPage() {
-  const [tab, setTab] = useState<'clients' | 'patients' | 'appointments'>('clients');
+  const [tab, setTab] = useState<'clients' | 'patients' | 'calendar'>('clients');
   const [clinicalTab, setClinicalTab] = useState<
     'consultations' | 'treatments' | 'vaccinations' | 'dewormings' | 'weights' | 'procedures' | 'attachments'
   >('consultations');
   const [search, setSearch] = useState('');
   const [clients, setClients] = useState<ClientItem[]>([]);
   const [pets, setPets] = useState<PetItem[]>([]);
+  const [calendarMonth, setCalendarMonth] = useState(new Date().toISOString().slice(0, 7));
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [appointments, setAppointments] = useState<AppointmentItem[]>([]);
   const [selectedPet, setSelectedPet] = useState<ClinicalRecord | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -119,6 +131,10 @@ export function VeterinaryPage() {
   // Pet forms
   const [petName, setPetName] = useState('');
   const [petSpecies, setPetSpecies] = useState<PetSpecies>('DOG');
+  const [petBreed, setPetBreed] = useState('');
+  const [petAgeMonths, setPetAgeMonths] = useState('');
+  const [petWeightKg, setPetWeightKg] = useState('');
+  const [petPhotoFile, setPetPhotoFile] = useState<File | null>(null);
   const [petClientId, setPetClientId] = useState('');
   const [petAllergies, setPetAllergies] = useState('');
 
@@ -126,62 +142,73 @@ export function VeterinaryPage() {
   const [consultReason, setConsultReason] = useState('');
   const [consultWeight, setConsultWeight] = useState('');
   const [consultDiagnosis, setConsultDiagnosis] = useState('');
-
   const [treatName, setTreatName] = useState('');
   const [treatDosage, setTreatDosage] = useState('');
   const [treatFreq, setTreatFreq] = useState('');
-
   const [vacName, setVacName] = useState('');
   const [vacBatch, setVacBatch] = useState('');
   const [vacNext, setVacNext] = useState('');
-
   const [dewProduct, setDewProduct] = useState('');
   const [dewDose, setDewDose] = useState('');
   const [dewNext, setDewNext] = useState('');
-
   const [manualWeight, setManualWeight] = useState('');
   const [procType, setProcType] = useState('');
   const [procDesc, setProcDesc] = useState('');
   const [attachFile, setAttachFile] = useState<File | null>(null);
 
-  // Appointment form
+  // Appointment form (with dynamic client search + pet selector)
+  const [apptClientQuery, setApptClientQuery] = useState('');
   const [apptClientId, setApptClientId] = useState('');
+  const [apptPetId, setApptPetId] = useState('');
   const [apptDate, setApptDate] = useState(new Date().toISOString().slice(0, 16));
   const [apptReason, setApptReason] = useState('');
 
-  const currentMonth = new Date().toISOString().slice(0, 7);
-
-  const loadAll = async () => {
+  const loadBase = async () => {
     try {
-      const [cRes, pRes, aRes] = await Promise.all([
+      const [cRes, pRes] = await Promise.all([
         apiRequest<{ clients: ClientItem[] }>('/api/veterinary/clients'),
         apiRequest<{ pets: PetItem[] }>('/api/veterinary/pets'),
-        apiRequest<{ appointments: AppointmentItem[] }>(
-          `/api/veterinary/appointments?month=${currentMonth}`
-        ),
       ]);
       setClients(cRes.clients);
       setPets(pRes.pets);
-      setAppointments(aRes.appointments);
       if (!petClientId && cRes.clients[0]) setPetClientId(cRes.clients[0].id);
-      if (!apptClientId && cRes.clients[0]) setApptClientId(cRes.clients[0].id);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Error al cargar datos clínicos.');
     }
   };
 
+  const loadAppointments = async (monthToLoad: string) => {
+    try {
+      const aRes = await apiRequest<{ appointments: AppointmentItem[] }>(
+        `/api/veterinary/appointments?month=${monthToLoad}`
+      );
+      setAppointments(aRes.appointments);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Error al cargar calendario.');
+    }
+  };
+
   useEffect(() => {
-    void loadAll();
+    void loadBase();
   }, []);
 
+  useEffect(() => {
+    void loadAppointments(calendarMonth);
+  }, [calendarMonth]);
+
   const clientMap = useMemo(() => new Map(clients.map((c) => [c.id, c])), [clients]);
+  const petMap = useMemo(() => new Map(pets.map((p) => [p.id, p])), [pets]);
 
   const filteredPets = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return pets;
     return pets.filter((p) => {
       const owner = p.clientIds.map((id) => clientMap.get(id)?.fullName ?? '').join(' ');
-      return p.name.toLowerCase().includes(q) || owner.toLowerCase().includes(q);
+      return (
+        p.name.toLowerCase().includes(q) ||
+        (p.breed?.toLowerCase().includes(q) ?? false) ||
+        owner.toLowerCase().includes(q)
+      );
     });
   }, [pets, search, clientMap]);
 
@@ -192,6 +219,35 @@ export function VeterinaryPage() {
       (c) => c.fullName.toLowerCase().includes(q) || c.phone.toLowerCase().includes(q)
     );
   }, [clients, search]);
+
+  const apptClientMatches = useMemo(() => {
+    const q = apptClientQuery.trim().toLowerCase();
+    if (!q) return clients.slice(0, 8);
+    return clients
+      .filter((c) => c.fullName.toLowerCase().includes(q) || c.phone.toLowerCase().includes(q))
+      .slice(0, 10);
+  }, [clients, apptClientQuery]);
+
+  const apptClientPets = useMemo(() => {
+    if (!apptClientId) return [];
+    return pets.filter((p) => p.clientIds.includes(apptClientId));
+  }, [pets, apptClientId]);
+
+  const countsByDate = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const a of appointments) {
+      const day = a.scheduledAt.slice(0, 10);
+      map[day] = (map[day] ?? 0) + 1;
+    }
+    return map;
+  }, [appointments]);
+
+  const visibleAppointments = useMemo(() => {
+    const list = selectedDay
+      ? appointments.filter((a) => a.scheduledAt.startsWith(selectedDay))
+      : appointments;
+    return [...list].sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt));
+  }, [appointments, selectedDay]);
 
   const openClinicalRecord = async (petId: string) => {
     try {
@@ -205,6 +261,17 @@ export function VeterinaryPage() {
   const openModal = (m: typeof modal) => {
     setError(null);
     setModal(m);
+  };
+
+  const uploadPetPhotoIfSelected = async (petId: string): Promise<PetItem | null> => {
+    if (!petPhotoFile) return null;
+    const form = new FormData();
+    form.append('file', petPhotoFile);
+    const res = await apiRequest<{ pet: PetItem }>(`/api/veterinary/pets/${petId}/photo`, {
+      method: 'POST',
+      body: form,
+    });
+    return res.pet;
   };
 
   const handleCreateClient = async (e: FormEvent) => {
@@ -222,12 +289,11 @@ export function VeterinaryPage() {
         });
         setClients((prev) => [...prev, res.client]);
         if (!petClientId) setPetClientId(res.client.id);
-        if (!apptClientId) setApptClientId(res.client.id);
         setClientName('');
         setClientPhone('');
         setClientDoc('');
         setModal(null);
-        void loadAll();
+        void loadBase();
       } catch (err) {
         setError(err instanceof ApiClientError ? err.message : 'Error al crear cliente.');
       }
@@ -249,7 +315,7 @@ export function VeterinaryPage() {
           }),
         });
         setModal(null);
-        await loadAll();
+        void loadBase();
       } catch (err) {
         setError(err instanceof ApiClientError ? err.message : 'Error al actualizar cliente.');
       }
@@ -266,19 +332,30 @@ export function VeterinaryPage() {
           body: JSON.stringify({
             name: petName,
             species: petSpecies,
+            breed: petBreed || undefined,
+            estimatedAgeMonths: petAgeMonths ? Number(petAgeMonths) : undefined,
+            weightKg: petWeightKg ? Number(petWeightKg) : undefined,
             sex: 'UNKNOWN',
-            allergies: petAllergies
-              .split(',')
-              .map((s) => s.trim())
-              .filter(Boolean),
+            allergies: petAllergies.split(',').map((s) => s.trim()).filter(Boolean),
             clientIds: [petClientId],
           }),
         });
-        setPets((prev) => [...prev, res.pet]);
+        let createdPet = res.pet;
+        const withPhoto = await uploadPetPhotoIfSelected(createdPet.id);
+        if (withPhoto) createdPet = withPhoto;
+
+        setPets((prev) => [
+          ...prev,
+          { ...createdPet, lastWeightKg: petWeightKg ? Number(petWeightKg) : undefined },
+        ]);
         setPetName('');
+        setPetBreed('');
+        setPetAgeMonths('');
+        setPetWeightKg('');
+        setPetPhotoFile(null);
         setPetAllergies('');
         setModal(null);
-        void loadAll();
+        void loadBase();
       } catch (err) {
         setError(err instanceof ApiClientError ? err.message : 'Error al registrar mascota.');
       }
@@ -296,14 +373,16 @@ export function VeterinaryPage() {
           body: JSON.stringify({
             name: petName,
             species: petSpecies,
-            allergies: petAllergies
-              .split(',')
-              .map((s) => s.trim())
-              .filter(Boolean),
+            breed: petBreed || undefined,
+            estimatedAgeMonths: petAgeMonths ? Number(petAgeMonths) : undefined,
+            weightKg: petWeightKg ? Number(petWeightKg) : undefined,
+            allergies: petAllergies.split(',').map((s) => s.trim()).filter(Boolean),
           }),
         });
+        await uploadPetPhotoIfSelected(selectedPet.pet.id);
+        setPetPhotoFile(null);
         setModal(null);
-        await Promise.all([loadAll(), openClinicalRecord(selectedPet.pet.id)]);
+        await Promise.all([loadBase(), openClinicalRecord(selectedPet.pet.id)]);
       } catch (err) {
         setError(err instanceof ApiClientError ? err.message : 'Error al actualizar mascota.');
       }
@@ -329,7 +408,7 @@ export function VeterinaryPage() {
         setConsultWeight('');
         setConsultDiagnosis('');
         setModal(null);
-        await openClinicalRecord(selectedPet.pet.id);
+        await Promise.all([loadBase(), openClinicalRecord(selectedPet.pet.id)]);
       } catch (err) {
         setError(err instanceof ApiClientError ? err.message : 'Error al registrar consulta.');
       }
@@ -419,7 +498,7 @@ export function VeterinaryPage() {
         });
         setManualWeight('');
         setModal(null);
-        await openClinicalRecord(selectedPet.pet.id);
+        await Promise.all([loadBase(), openClinicalRecord(selectedPet.pet.id)]);
       } catch (err) {
         setError(err instanceof ApiClientError ? err.message : 'Error al registrar peso.');
       }
@@ -484,21 +563,32 @@ export function VeterinaryPage() {
 
   const handleCreateAppointment = async (e: FormEvent) => {
     e.preventDefault();
+    if (!apptClientId) {
+      setError('Seleccioná un cliente de la lista.');
+      return;
+    }
     setError(null);
     await runLocked(async () => {
       try {
+        const isoDate = new Date(apptDate).toISOString();
         const res = await apiRequest<{ appointment: AppointmentItem }>('/api/veterinary/appointments', {
           method: 'POST',
           body: JSON.stringify({
             clientId: apptClientId,
-            scheduledAt: new Date(apptDate).toISOString(),
+            petId: apptPetId || undefined,
+            scheduledAt: isoDate,
             reason: apptReason,
           }),
         });
-        setAppointments((prev) => [...prev, res.appointment]);
+        const apptMonth = isoDate.slice(0, 7);
+        if (apptMonth === calendarMonth) {
+          setAppointments((prev) => [...prev, res.appointment]);
+        } else {
+          setCalendarMonth(apptMonth);
+        }
         setApptReason('');
         setModal(null);
-        void loadAll();
+        void loadAppointments(apptMonth);
       } catch (err) {
         setError(err instanceof ApiClientError ? err.message : 'Error al agendar turno.');
       }
@@ -515,7 +605,7 @@ export function VeterinaryPage() {
           status,
         }),
       });
-      await loadAll();
+      setAppointments((prev) => prev.map((a) => (a.id === appt.id ? { ...a, status } : a)));
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'No se pudo cambiar el estado del turno.');
     }
@@ -524,25 +614,28 @@ export function VeterinaryPage() {
   return (
     <div>
       <PageHeader
-        title="Clínica y Turnos"
-        subtitle="Gestión de clientes, pacientes, historias clínicas y agenda"
+        title="Clínica y Calendario"
+        subtitle="Gestión de clientes, pacientes, historias clínicas y calendario de turnos"
         actions={
           <>
             <button type="button" className="btn btn-secondary" onClick={() => {
               setClientName(''); setClientPhone(''); setClientDoc(''); openModal('client');
             }}>
-              <IconPlus size={16} />
-              <span>Cliente</span>
+              <IconPlus size={16} /> <span>Cliente</span>
             </button>
             <button type="button" className="btn btn-secondary" onClick={() => {
-              setPetName(''); setPetAllergies(''); openModal('pet');
+              setPetName(''); setPetBreed(''); setPetAgeMonths(''); setPetWeightKg(''); setPetPhotoFile(null); setPetAllergies('');
+              openModal('pet');
             }}>
-              <IconPlus size={16} />
-              <span>Mascota</span>
+              <IconPlus size={16} /> <span>Mascota</span>
             </button>
-            <button type="button" className="btn btn-primary" onClick={() => openModal('appointment')}>
-              <IconCalendar size={16} />
-              <span>Nuevo Turno</span>
+            <button type="button" className="btn btn-primary" onClick={() => {
+              setApptClientQuery('');
+              setApptClientId('');
+              setApptPetId('');
+              openModal('appointment');
+            }}>
+              <IconCalendar size={16} /> <span>Nuevo Turno</span>
             </button>
           </>
         }
@@ -561,34 +654,22 @@ export function VeterinaryPage() {
         }}
       >
         <div className="segmented">
-          <button
-            type="button"
-            className={`segmented-btn ${tab === 'clients' ? 'active' : ''}`}
-            onClick={() => setTab('clients')}
-          >
+          <button type="button" className={`segmented-btn ${tab === 'clients' ? 'active' : ''}`} onClick={() => setTab('clients')}>
             Clientes ({clients.length})
           </button>
-          <button
-            type="button"
-            className={`segmented-btn ${tab === 'patients' ? 'active' : ''}`}
-            onClick={() => setTab('patients')}
-          >
+          <button type="button" className={`segmented-btn ${tab === 'patients' ? 'active' : ''}`} onClick={() => setTab('patients')}>
             Pacientes ({pets.length})
           </button>
-          <button
-            type="button"
-            className={`segmented-btn ${tab === 'appointments' ? 'active' : ''}`}
-            onClick={() => setTab('appointments')}
-          >
-            Agenda ({appointments.length})
+          <button type="button" className={`segmented-btn ${tab === 'calendar' ? 'active' : ''}`} onClick={() => setTab('calendar')}>
+            Calendario ({appointments.length})
           </button>
         </div>
 
-        {tab !== 'appointments' && (
+        {tab !== 'calendar' && (
           <SearchInput
             value={search}
             onChange={setSearch}
-            placeholder={tab === 'patients' ? 'Buscar mascota o tutor...' : 'Buscar cliente o teléfono...'}
+            placeholder={tab === 'patients' ? 'Buscar mascota, raza o tutor...' : 'Buscar cliente o teléfono...'}
           />
         )}
       </div>
@@ -600,14 +681,7 @@ export function VeterinaryPage() {
           ) : (
             <div className="table-wrap">
               <table>
-                <thead>
-                  <tr>
-                    <th>Nombre</th>
-                    <th>Teléfono</th>
-                    <th>Documento</th>
-                    <th style={{ textAlign: 'right' }}>Acciones</th>
-                  </tr>
-                </thead>
+                <thead><tr><th>Nombre</th><th>Teléfono</th><th>Documento</th><th style={{ textAlign: 'right' }}>Acciones</th></tr></thead>
                 <tbody>
                   {filteredClients.map((c) => (
                     <tr key={c.id}>
@@ -653,30 +727,30 @@ export function VeterinaryPage() {
               <div className="table-wrap">
                 <table>
                   <thead>
-                    <tr>
-                      <th>Paciente</th>
-                      <th>Especie</th>
-                      <th>Tutor</th>
-                      <th style={{ textAlign: 'right' }}>Ficha</th>
-                    </tr>
+                    <tr><th>Paciente</th><th>Especie / Raza</th><th>Edad / Peso</th><th>Tutor</th><th style={{ textAlign: 'right' }}>Ficha</th></tr>
                   </thead>
                   <tbody>
                     {filteredPets.map((p) => {
-                      const owner = p.clientIds
-                        .map((id) => clientMap.get(id)?.fullName)
-                        .filter(Boolean)
-                        .join(', ');
+                      const owner = p.clientIds.map((id) => clientMap.get(id)?.fullName).filter(Boolean).join(', ');
                       return (
                         <tr key={p.id}>
-                          <td><strong>{p.name}</strong></td>
-                          <td><span className="badge badge-info">{SPECIES_LABEL[p.species]}</span></td>
+                          <td>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                              <PetAvatar petId={p.id} photoKey={p.photoKey} name={p.name} size={40} />
+                              <strong>{p.name}</strong>
+                            </div>
+                          </td>
+                          <td>
+                            <span className="badge badge-info">{SPECIES_LABEL[p.species]}</span>
+                            {p.breed && <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: 2 }}>{p.breed}</div>}
+                          </td>
+                          <td style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
+                            <div>{formatAge(p.estimatedAgeMonths)}</div>
+                            <div>{p.lastWeightKg ? `${p.lastWeightKg} kg` : '—'}</div>
+                          </td>
                           <td style={{ color: 'var(--text-secondary)' }}>{owner || '—'}</td>
                           <td style={{ textAlign: 'right' }}>
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              onClick={() => openClinicalRecord(p.id)}
-                            >
+                            <button type="button" className="btn btn-secondary btn-sm" onClick={() => openClinicalRecord(p.id)}>
                               Ver Historia
                             </button>
                           </td>
@@ -691,28 +765,23 @@ export function VeterinaryPage() {
 
           {selectedPet && (
             <div className="card" style={{ borderColor: 'var(--primary-border)' }}>
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  flexWrap: 'wrap',
-                  gap: '0.75rem',
-                  marginBottom: '1rem',
-                }}
-              >
-                <div>
-                  <span className="badge badge-success" style={{ marginBottom: '0.35rem' }}>
-                    {SPECIES_LABEL[selectedPet.pet.species]}
-                  </span>
-                  <h2 style={{ margin: 0, fontSize: '1.2rem' }}>{selectedPet.pet.name}</h2>
-                  {selectedPet.pet.allergies.length > 0 && (
-                    <div style={{ marginTop: '0.35rem', display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
-                      {selectedPet.pet.allergies.map((a) => (
-                        <span key={a} className="badge badge-danger">Alergia: {a}</span>
-                      ))}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
+                  <PetAvatar petId={selectedPet.pet.id} photoKey={selectedPet.pet.photoKey} name={selectedPet.pet.name} size={64} />
+                  <div>
+                    <span className="badge badge-success" style={{ marginBottom: '0.25rem' }}>
+                      {SPECIES_LABEL[selectedPet.pet.species]}{selectedPet.pet.breed ? ` · ${selectedPet.pet.breed}` : ''}
+                    </span>
+                    <h2 style={{ margin: 0, fontSize: '1.2rem' }}>{selectedPet.pet.name}</h2>
+                    <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                      Edad: {formatAge(selectedPet.pet.estimatedAgeMonths)} · Peso: {selectedPet.weights[0]?.weightKg ? `${selectedPet.weights[0].weightKg} kg` : 'Sin registro'}
                     </div>
-                  )}
+                    {selectedPet.pet.allergies.length > 0 && (
+                      <div style={{ marginTop: '0.35rem', display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                        {selectedPet.pet.allergies.map((a) => (<span key={a} className="badge badge-danger">Alergia: {a}</span>))}
+                      </div>
+                    )}
+                  </div>
                 </div>
                 <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
                   <button
@@ -721,15 +790,17 @@ export function VeterinaryPage() {
                     onClick={() => {
                       setPetName(selectedPet.pet.name);
                       setPetSpecies(selectedPet.pet.species);
+                      setPetBreed(selectedPet.pet.breed ?? '');
+                      setPetAgeMonths(selectedPet.pet.estimatedAgeMonths !== undefined ? String(selectedPet.pet.estimatedAgeMonths) : '');
+                      setPetWeightKg(selectedPet.weights[0]?.weightKg !== undefined ? String(selectedPet.weights[0].weightKg) : '');
+                      setPetPhotoFile(null);
                       setPetAllergies(selectedPet.pet.allergies.join(', '));
                       openModal('editPet');
                     }}
                   >
                     Editar Mascota
                   </button>
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSelectedPet(null)}>
-                    Cerrar
-                  </button>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSelectedPet(null)}>Cerrar</button>
                 </div>
               </div>
 
@@ -745,12 +816,7 @@ export function VeterinaryPage() {
                     ['attachments', `Adjuntos (${selectedPet.attachments.length})`],
                   ] as const
                 ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    className={`segmented-btn ${clinicalTab === key ? 'active' : ''}`}
-                    onClick={() => setClinicalTab(key)}
-                  >
+                  <button key={key} type="button" className={`segmented-btn ${clinicalTab === key ? 'active' : ''}`} onClick={() => setClinicalTab(key)}>
                     {label}
                   </button>
                 ))}
@@ -842,23 +908,9 @@ export function VeterinaryPage() {
                     <IconPlus size={14} /> <span>Subir Adjunto</span>
                   </button>
                   {selectedPet.attachments.map((att) => (
-                    <div
-                      key={att.id}
-                      className="card"
-                      style={{
-                        marginBottom: '0.5rem',
-                        background: 'var(--surface-subtle)',
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                      }}
-                    >
+                    <div key={att.id} className="card" style={{ marginBottom: '0.5rem', background: 'var(--surface-subtle)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                       <span>{att.fileName}</span>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => handleViewAttachment(selectedPet.pet.id, att.id, att.fileName)}
-                      >
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleViewAttachment(selectedPet.pet.id, att.id, att.fileName)}>
                         Descargar
                       </button>
                     </div>
@@ -870,60 +922,120 @@ export function VeterinaryPage() {
         </div>
       )}
 
-      {tab === 'appointments' && (
-        <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
-          {appointments.length === 0 ? (
-            <div className="empty-state">
-              <IconCalendar size={28} />
-              <div>No hay turnos en el mes actual.</div>
-            </div>
-          ) : (
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Fecha y Hora</th>
-                    <th>Cliente</th>
-                    <th>Motivo</th>
-                    <th>Estado</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {appointments.map((a) => (
-                    <tr key={a.id}>
-                      <td><strong>{a.scheduledAt.replace('T', ' ').slice(0, 16)}</strong></td>
-                      <td>{clientMap.get(a.clientId)?.fullName ?? '—'}</td>
-                      <td>{a.reason}</td>
-                      <td>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                          <span className={`badge ${APPOINTMENT_STATUS_BADGE[a.status] ?? 'badge-neutral'}`}>
-                            {labelOf(APPOINTMENT_STATUS_LABEL, a.status)}
-                          </span>
-                          {VALID_APPOINTMENT_TRANSITIONS[a.status].length > 0 && (
-                            <select
-                              aria-label="Cambiar estado del turno"
-                              value=""
-                              onChange={(e) => {
-                                if (e.target.value) {
-                                  void handleChangeApptStatus(a, e.target.value as AppointmentStatus);
-                                }
-                              }}
-                              style={{ minHeight: 32, padding: '0.15rem 0.45rem', borderRadius: 6, fontSize: '0.82rem' }}
-                            >
-                              <option value="">Cambiar a...</option>
-                              {VALID_APPOINTMENT_TRANSITIONS[a.status].map((st) => (
-                                <option key={st} value={st}>{labelOf(APPOINTMENT_STATUS_LABEL, st)}</option>
-                              ))}
-                            </select>
-                          )}
+      {tab === 'calendar' && (
+        <div style={{ display: 'grid', gap: '1rem' }}>
+          <CalendarGrid
+            yearMonth={calendarMonth}
+            selectedDay={selectedDay}
+            countsByDate={countsByDate}
+            onPrevMonth={() => {
+              setSelectedDay(null);
+              setCalendarMonth((m) => shiftYearMonth(m, -1));
+            }}
+            onNextMonth={() => {
+              setSelectedDay(null);
+              setCalendarMonth((m) => shiftYearMonth(m, 1));
+            }}
+            onToday={() => {
+              setSelectedDay(null);
+              setCalendarMonth(new Date().toISOString().slice(0, 7));
+            }}
+            onSelectDay={setSelectedDay}
+          />
+
+          <div style={{ display: 'grid', gap: '0.75rem' }}>
+            {visibleAppointments.length === 0 ? (
+              <div className="card">
+                <div className="empty-state">
+                  <IconCalendar size={28} />
+                  <div>
+                    {selectedDay
+                      ? `No hay turnos para el ${selectedDay}.`
+                      : 'No hay turnos registrados en este mes.'}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              visibleAppointments.map((a) => {
+                const client = clientMap.get(a.clientId);
+                const pet = a.petId ? petMap.get(a.petId) : undefined;
+                const canConfirm = a.status === 'SCHEDULED';
+                const canCancel = a.status === 'SCHEDULED' || a.status === 'CONFIRMED';
+
+                return (
+                  <div key={a.id} className="card" style={{ display: 'grid', gap: '0.75rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '0.5rem' }}>
+                      <div>
+                        <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                          {a.scheduledAt.replace('T', ' ').slice(0, 16)}
                         </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+                        <strong style={{ fontSize: '1.05rem' }}>{a.reason}</strong>
+                      </div>
+                      <span className={`badge ${APPOINTMENT_STATUS_BADGE[a.status] ?? 'badge-neutral'}`}>
+                        {labelOf(APPOINTMENT_STATUS_LABEL, a.status)}
+                      </span>
+                    </div>
+
+                    <div className="grid-2">
+                      <div className="card" style={{ background: 'var(--surface-subtle)', padding: '0.75rem' }}>
+                        <div style={{ fontSize: '0.72rem', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: 4 }}>
+                          Cliente
+                        </div>
+                        <div style={{ fontWeight: 600 }}>{client?.fullName ?? '—'}</div>
+                        <div style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
+                          Tel: {client?.phone ?? '—'}{client?.documentNumber ? ` · Doc: ${client.documentNumber}` : ''}
+                        </div>
+                      </div>
+
+                      <div className="card" style={{ background: 'var(--surface-subtle)', padding: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                        {pet ? (
+                          <>
+                            <PetAvatar petId={pet.id} photoKey={pet.photoKey} name={pet.name} size={48} />
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontSize: '0.72rem', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)' }}>
+                                Paciente
+                              </div>
+                              <div style={{ fontWeight: 600 }}>
+                                {pet.name} · {SPECIES_LABEL[pet.species]}{pet.breed ? ` (${pet.breed})` : ''}
+                              </div>
+                              <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                                Edad: {formatAge(pet.estimatedAgeMonths)} · Peso: {pet.lastWeightKg ? `${pet.lastWeightKg} kg` : '—'}
+                              </div>
+                            </div>
+                          </>
+                        ) : (
+                          <div style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>Sin paciente asociado</div>
+                        )}
+                      </div>
+                    </div>
+
+                    {(canConfirm || canCancel) && (
+                      <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                        {canConfirm && (
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={() => handleChangeApptStatus(a, 'CONFIRMED')}
+                          >
+                            Confirmado
+                          </button>
+                        )}
+                        {canCancel && (
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            onClick={() => handleChangeApptStatus(a, 'CANCELLED')}
+                          >
+                            Cancelado
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
         </div>
       )}
 
@@ -952,43 +1064,39 @@ export function VeterinaryPage() {
         </form>
       </Modal>
 
-      <Modal open={modal === 'pet'} title="Nueva Mascota" onClose={() => setModal(null)}>
-        <form onSubmit={handleCreatePet}>
+      <Modal open={modal === 'pet' || modal === 'editPet'} title={modal === 'editPet' ? 'Editar Mascota' : 'Nueva Mascota'} onClose={() => setModal(null)}>
+        <form onSubmit={modal === 'editPet' ? handleEditPet : handleCreatePet}>
           {error && <div className="alert-error">{error}</div>}
           <div className="field"><label>Nombre</label><input value={petName} onChange={(e) => setPetName(e.target.value)} required /></div>
-          <div className="field">
-            <label>Especie</label>
-            <select value={petSpecies} onChange={(e) => setPetSpecies(e.target.value as PetSpecies)}>
-              <option value="DOG">Perro</option><option value="CAT">Gato</option><option value="OTHER">Otro</option>
-            </select>
+          <div className="grid-2">
+            <div className="field">
+              <label>Especie</label>
+              <select value={petSpecies} onChange={(e) => setPetSpecies(e.target.value as PetSpecies)}>
+                <option value="DOG">Perro</option><option value="CAT">Gato</option><option value="OTHER">Otro</option>
+              </select>
+            </div>
+            <div className="field"><label>Raza</label><input value={petBreed} onChange={(e) => setPetBreed(e.target.value)} placeholder="Ej. Labrador" /></div>
           </div>
-          <div className="field">
-            <label>Responsable</label>
-            <select value={petClientId} onChange={(e) => setPetClientId(e.target.value)} required>
-              <option value="">Seleccionar cliente...</option>
-              {clients.map((c) => (<option key={c.id} value={c.id}>{c.fullName}</option>))}
-            </select>
+          <div className="grid-2">
+            <div className="field"><label>Edad (en meses)</label><input type="number" min="0" max="480" value={petAgeMonths} onChange={(e) => setPetAgeMonths(e.target.value)} placeholder="Ej. 24" /></div>
+            <div className="field"><label>Peso (kg)</label><input type="number" step="0.1" min="0.1" max="300" value={petWeightKg} onChange={(e) => setPetWeightKg(e.target.value)} placeholder="Ej. 12.5" /></div>
           </div>
-          <div className="field"><label>Alergias (separadas por coma)</label><input value={petAllergies} onChange={(e) => setPetAllergies(e.target.value)} /></div>
-          <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={!petClientId || submitting}>
-            {submitting ? 'Guardando...' : 'Registrar Mascota'}
-          </button>
-        </form>
-      </Modal>
-
-      <Modal open={modal === 'editPet'} title="Editar Mascota" onClose={() => setModal(null)}>
-        <form onSubmit={handleEditPet}>
-          {error && <div className="alert-error">{error}</div>}
-          <div className="field"><label>Nombre</label><input value={petName} onChange={(e) => setPetName(e.target.value)} required /></div>
+          {modal === 'pet' && (
+            <div className="field">
+              <label>Responsable</label>
+              <select value={petClientId} onChange={(e) => setPetClientId(e.target.value)} required>
+                <option value="">Seleccionar cliente...</option>
+                {clients.map((c) => (<option key={c.id} value={c.id}>{c.fullName}</option>))}
+              </select>
+            </div>
+          )}
           <div className="field">
-            <label>Especie</label>
-            <select value={petSpecies} onChange={(e) => setPetSpecies(e.target.value as PetSpecies)}>
-              <option value="DOG">Perro</option><option value="CAT">Gato</option><option value="OTHER">Otro</option>
-            </select>
+            <label>Fotografía del paciente (opcional)</label>
+            <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => setPetPhotoFile(e.target.files?.[0] ?? null)} />
           </div>
           <div className="field"><label>Alergias (separadas por coma)</label><input value={petAllergies} onChange={(e) => setPetAllergies(e.target.value)} /></div>
-          <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={submitting}>
-            {submitting ? 'Guardando...' : 'Actualizar Mascota'}
+          <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={(modal === 'pet' && !petClientId) || submitting}>
+            {submitting ? 'Guardando...' : modal === 'editPet' ? 'Actualizar Mascota' : 'Registrar Mascota'}
           </button>
         </form>
       </Modal>
@@ -997,12 +1105,62 @@ export function VeterinaryPage() {
         <form onSubmit={handleCreateAppointment}>
           {error && <div className="alert-error">{error}</div>}
           <div className="field">
-            <label>Cliente</label>
-            <select value={apptClientId} onChange={(e) => setApptClientId(e.target.value)} required>
-              <option value="">Seleccionar cliente...</option>
-              {clients.map((c) => (<option key={c.id} value={c.id}>{c.fullName}</option>))}
-            </select>
+            <label>Buscar cliente por nombre, apellido o teléfono</label>
+            <input
+              type="search"
+              placeholder="Escribí para filtrar clientes..."
+              value={apptClientQuery}
+              onChange={(e) => setApptClientQuery(e.target.value)}
+            />
           </div>
+          <div style={{ maxHeight: 150, overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 8, marginBottom: '0.9rem' }}>
+            {apptClientMatches.length === 0 ? (
+              <div style={{ padding: '0.6rem', fontSize: '0.84rem', color: 'var(--text-muted)' }}>Sin coincidencias</div>
+            ) : (
+              apptClientMatches.map((c) => {
+                const selected = apptClientId === c.id;
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => {
+                      setApptClientId(c.id);
+                      setApptPetId('');
+                    }}
+                    style={{
+                      width: '100%',
+                      textAlign: 'left',
+                      padding: '0.55rem 0.75rem',
+                      border: 'none',
+                      borderBottom: '1px solid var(--border)',
+                      background: selected ? 'var(--primary-soft)' : 'transparent',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                    }}
+                  >
+                    <strong>{c.fullName}</strong>
+                    <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>{c.phone}</span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+
+          {apptClientId && (
+            <div className="field">
+              <label>Paciente ({clientMap.get(apptClientId)?.fullName})</label>
+              <select value={apptPetId} onChange={(e) => setApptPetId(e.target.value)}>
+                <option value="">Sin paciente específico</option>
+                {apptClientPets.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({SPECIES_LABEL[p.species]})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           <div className="field"><label>Fecha y hora</label><input type="datetime-local" value={apptDate} onChange={(e) => setApptDate(e.target.value)} required /></div>
           <div className="field"><label>Motivo</label><input value={apptReason} onChange={(e) => setApptReason(e.target.value)} minLength={2} required /></div>
           <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={!apptClientId || submitting}>

@@ -80,6 +80,10 @@ export class R2VeterinaryRepository implements VeterinaryRepositoryPort {
           id: bundle.pet.id,
           name: bundle.pet.name,
           species: bundle.pet.species,
+          breed: bundle.pet.breed,
+          estimatedAgeMonths: bundle.pet.estimatedAgeMonths,
+          lastWeightKg: bundle.weights[0]?.weightKg,
+          photoKey: bundle.pet.photoKey,
           clientIds: bundle.pet.clientIds,
           isActive: bundle.pet.isActive,
         };

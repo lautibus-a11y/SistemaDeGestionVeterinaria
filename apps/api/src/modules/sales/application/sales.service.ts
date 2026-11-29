@@ -77,9 +77,22 @@ export class SalesService {
       const yearMonth = currentYearMonth(now);
       const clinicName = await this.getClinicName();
 
-      const productItems = items
-        .filter((i) => i.itemType === 'PRODUCT' && i.referenceId)
-        .map((i) => ({ productId: i.referenceId!, quantity: i.quantity }));
+      const productTotals = new Map<string, number>();
+      for (const item of items) {
+        if (item.itemType === 'PRODUCT') {
+          const refId = item.referenceId?.trim();
+          if (!refId) {
+            throw AppError.badRequest(
+              `El producto "${item.description}" debe tener un identificador de producto válido.`
+            );
+          }
+          productTotals.set(refId, (productTotals.get(refId) ?? 0) + item.quantity);
+        }
+      }
+      const productItems = Array.from(productTotals.entries()).map(([productId, quantity]) => ({
+        productId,
+        quantity,
+      }));
 
       const status: SaleStatus =
         balanceDue === 0 ? 'PAID' : paidAmount === 0 ? 'PENDING' : 'PARTIAL';

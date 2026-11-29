@@ -44,6 +44,7 @@ export function InventoryPage() {
   const [tab, setTab] = useState<'catalog' | 'categories' | 'movements'>('catalog');
   const [products, setProducts] = useState<ProductItem[]>([]);
   const [categories, setCategories] = useState<{ id: string; name: string }[]>([]);
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [movements, setMovements] = useState<MovementRow[]>([]);
   const [alerts, setAlerts] = useState<AlertsData>({ lowStock: [], expiringLots: [] });
   const [search, setSearch] = useState('');
@@ -96,12 +97,18 @@ export function InventoryPage() {
   }, []);
 
   const productMap = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
+  const categoryMap = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
 
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return products;
     return products.filter((p) => p.name.toLowerCase().includes(q));
   }, [products, search]);
+
+  const categoryProducts = useMemo(() => {
+    if (!selectedCategoryId) return [];
+    return products.filter((p) => p.categoryId === selectedCategoryId);
+  }, [products, selectedCategoryId]);
 
   const openModal = (m: typeof modal) => {
     setError(null);
@@ -127,6 +134,7 @@ export function InventoryPage() {
         setModal(null);
         setMessage('Categoría creada correctamente.');
         setTab('categories');
+        setSelectedCategoryId(null);
         void load();
       } catch (err) {
         setError(err instanceof ApiClientError ? err.message : 'Error al crear categoría.');
@@ -240,7 +248,13 @@ export function InventoryPage() {
               type="button"
               className="btn btn-primary"
               onClick={() => {
-                setProdName(''); setCostPrice('0'); setSalePrice('0'); setMinStock('2'); setInitialStock('0'); setTracksExp(false);
+                setProdName('');
+                setCostPrice('0');
+                setSalePrice('0');
+                setMinStock('2');
+                setInitialStock('0');
+                setTracksExp(false);
+                if (selectedCategoryId) setCatId(selectedCategoryId);
                 openModal('product');
               }}
             >
@@ -291,7 +305,14 @@ export function InventoryPage() {
           <button type="button" className={`segmented-btn ${tab === 'catalog' ? 'active' : ''}`} onClick={() => setTab('catalog')}>
             Catálogo ({products.length})
           </button>
-          <button type="button" className={`segmented-btn ${tab === 'categories' ? 'active' : ''}`} onClick={() => setTab('categories')}>
+          <button
+            type="button"
+            className={`segmented-btn ${tab === 'categories' ? 'active' : ''}`}
+            onClick={() => {
+              setTab('categories');
+              setSelectedCategoryId(null);
+            }}
+          >
             Categorías ({categories.length})
           </button>
           <button type="button" className={`segmented-btn ${tab === 'movements' ? 'active' : ''}`} onClick={() => setTab('movements')}>
@@ -312,12 +333,17 @@ export function InventoryPage() {
             <div className="table-wrap">
               <table>
                 <thead>
-                  <tr><th>Producto</th><th>Costo</th><th>Venta</th><th>Stock</th><th style={{ textAlign: 'right' }}>Acción</th></tr>
+                  <tr><th>Producto</th><th>Categoría</th><th>Costo</th><th>Venta</th><th>Stock</th><th style={{ textAlign: 'right' }}>Acción</th></tr>
                 </thead>
                 <tbody>
                   {filteredProducts.map((p) => (
                     <tr key={p.id}>
                       <td><strong>{p.name}</strong></td>
+                      <td>
+                        <span className="badge badge-info">
+                          {categoryMap.get(p.categoryId)?.name ?? 'Sin categoría'}
+                        </span>
+                      </td>
                       <td>${p.costPrice.toLocaleString()}</td>
                       <td>${p.salePrice.toLocaleString()}</td>
                       <td>
@@ -366,24 +392,70 @@ export function InventoryPage() {
       )}
 
       {tab === 'categories' && (
-        <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
-          {categories.length === 0 ? (
-            <div className="empty-state">No hay categorías registradas.</div>
+        !selectedCategoryId ? (
+          categories.length === 0 ? (
+            <div className="card"><div className="empty-state">No hay categorías registradas.</div></div>
           ) : (
-            <div className="table-wrap">
-              <table>
-                <thead><tr><th>Nombre</th></tr></thead>
-                <tbody>
-                  {categories.map((c) => (
-                    <tr key={c.id}>
-                      <td><strong>{c.name}</strong></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div className="grid-kpis" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))' }}>
+              {categories.map((c) => {
+                const count = products.filter((p) => p.categoryId === c.id).length;
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    className="card card-interactive"
+                    onClick={() => setSelectedCategoryId(c.id)}
+                    style={{ textAlign: 'left', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+                  >
+                    <div>
+                      <div style={{ fontWeight: 700, fontSize: '1rem' }}>{c.name}</div>
+                      <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: 2 }}>
+                        {count} {count === 1 ? 'producto' : 'productos'}
+                      </div>
+                    </div>
+                    <span className="badge badge-primary">Ver →</span>
+                  </button>
+                );
+              })}
             </div>
-          )}
-        </div>
+          )
+        ) : (
+          <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
+            <div style={{ padding: '1rem', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSelectedCategoryId(null)}>
+                  ← Volver a Categorías
+                </button>
+                <strong>{categoryMap.get(selectedCategoryId)?.name ?? 'Categoría'}</strong>
+              </div>
+              <span className="badge badge-neutral">{categoryProducts.length} productos</span>
+            </div>
+            {categoryProducts.length === 0 ? (
+              <div className="empty-state">Esta categoría todavía no tiene productos asociados.</div>
+            ) : (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr><th>Producto</th><th>Precio Venta</th><th>Stock</th></tr>
+                  </thead>
+                  <tbody>
+                    {categoryProducts.map((p) => (
+                      <tr key={p.id}>
+                        <td><strong>{p.name}</strong></td>
+                        <td>${p.salePrice.toLocaleString()}</td>
+                        <td>
+                          <span className={`badge ${p.stock <= 0 ? 'badge-danger' : p.stock <= p.minStock ? 'badge-warning' : 'badge-success'}`}>
+                            {p.stock} u.
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )
       )}
 
       {tab === 'movements' && (

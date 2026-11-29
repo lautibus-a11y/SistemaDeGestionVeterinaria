@@ -81,7 +81,7 @@ export function DashboardPage() {
           <>
             <Link to="/veterinary" className="btn btn-secondary">
               <IconCalendar size={16} />
-              <span>Ver Agenda</span>
+              <span>Ver Calendario</span>
             </Link>
             <Link to="/sales" className="btn btn-primary">
               <IconPlus size={16} />
@@ -109,7 +109,7 @@ export function DashboardPage() {
         <StatCard
           label="Turnos Hoy"
           value={data.appointmentsTodayCount}
-          hint="Agenda clínica"
+          hint="Calendario clínico"
           tone="neutral"
           icon={<IconCalendar size={20} />}
         />
