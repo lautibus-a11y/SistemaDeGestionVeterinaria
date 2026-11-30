@@ -1,6 +1,12 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { AppointmentStatus, PetSpecies } from '@vet/shared';
-import { CalendarGrid, shiftYearMonth } from '../../components/CalendarGrid.js';
+import {
+  CalendarGrid,
+  CLINIC_TIME_SLOTS,
+  getTodayLocalIso,
+  isDayUnavailable,
+  shiftYearMonth,
+} from '../../components/CalendarGrid.js';
 import {
   IconCalendar,
   IconDog,
@@ -104,6 +110,18 @@ function formatAge(months?: number): string {
   return rem > 0 ? `${years}a ${rem}m` : `${years} ${years === 1 ? 'año' : 'años'}`;
 }
 
+function toLocalDateKey(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function toLocalTimeKey(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(11, 16);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
 export function VeterinaryPage() {
   const [tab, setTab] = useState<'clients' | 'patients' | 'calendar'>('clients');
   const [clinicalTab, setClinicalTab] = useState<
@@ -178,10 +196,12 @@ export function VeterinaryPage() {
 
   // Appointment form (with dynamic client search + pet selector + unified new client)
   const [apptNewClientMode, setApptNewClientMode] = useState(false);
+  const [apptScheduleNow, setApptScheduleNow] = useState(true);
   const [apptClientQuery, setApptClientQuery] = useState('');
   const [apptClientId, setApptClientId] = useState('');
   const [apptPetId, setApptPetId] = useState('');
-  const [apptDate, setApptDate] = useState(new Date().toISOString().slice(0, 16));
+  const [apptDay, setApptDay] = useState(getTodayLocalIso());
+  const [apptTime, setApptTime] = useState('09:00');
   const [apptReason, setApptReason] = useState('');
 
   const loadBase = async () => {
@@ -257,15 +277,37 @@ export function VeterinaryPage() {
   const countsByDate = useMemo(() => {
     const map: Record<string, number> = {};
     for (const a of appointments) {
-      const day = a.scheduledAt.slice(0, 10);
+      const day = toLocalDateKey(a.scheduledAt);
       map[day] = (map[day] ?? 0) + 1;
+    }
+    return map;
+  }, [appointments]);
+
+  const activeCountsByDate = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const a of appointments) {
+      if (a.status === 'CANCELLED') continue;
+      const day = toLocalDateKey(a.scheduledAt);
+      map[day] = (map[day] ?? 0) + 1;
+    }
+    return map;
+  }, [appointments]);
+
+  const occupiedSlotsByDate = useMemo(() => {
+    const map: Record<string, Map<string, AppointmentItem>> = {};
+    for (const a of appointments) {
+      if (a.status === 'CANCELLED') continue;
+      const day = toLocalDateKey(a.scheduledAt);
+      const time = toLocalTimeKey(a.scheduledAt);
+      if (!map[day]) map[day] = new Map();
+      map[day].set(time, a);
     }
     return map;
   }, [appointments]);
 
   const visibleAppointments = useMemo(() => {
     const list = selectedDay
-      ? appointments.filter((a) => a.scheduledAt.startsWith(selectedDay))
+      ? appointments.filter((a) => toLocalDateKey(a.scheduledAt) === selectedDay)
       : appointments;
     return [...list].sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt));
   }, [appointments, selectedDay]);
@@ -287,12 +329,21 @@ export function VeterinaryPage() {
     setModal(m);
   };
 
-  const openAppointmentModal = (newClientMode: boolean, prefillClientId = '', prefillPetId = '') => {
+  const openAppointmentModal = (
+    newClientMode: boolean,
+    prefillClientId = '',
+    prefillPetId = '',
+    prefillDay?: string,
+    prefillTime?: string
+  ) => {
     setError(null);
     setApptNewClientMode(newClientMode);
+    setApptScheduleNow(!newClientMode);
     setApptClientQuery('');
     setApptClientId(prefillClientId);
     setApptPetId(prefillPetId);
+    setApptDay(prefillDay ?? getTodayLocalIso());
+    setApptTime(prefillTime ?? '09:00');
     setApptReason('');
     if (newClientMode) {
       setClientName('');
@@ -676,26 +727,30 @@ export function VeterinaryPage() {
           setPetPhotoFile(null);
         }
 
-        const isoDate = new Date(apptDate).toISOString();
-        const res = await apiRequest<{ appointment: AppointmentItem }>('/api/veterinary/appointments', {
-          method: 'POST',
-          body: JSON.stringify({
-            clientId: targetClientId,
-            petId: targetPetId,
-            scheduledAt: isoDate,
-            reason: apptReason,
-          }),
-        });
-        const apptMonth = isoDate.slice(0, 7);
-        if (apptMonth === calendarMonth) {
-          setAppointments((prev) => [...prev, res.appointment]);
+        if (!apptNewClientMode || apptScheduleNow) {
+          const isoDate = new Date(`${apptDay}T${apptTime}`).toISOString();
+          const res = await apiRequest<{ appointment: AppointmentItem }>('/api/veterinary/appointments', {
+            method: 'POST',
+            body: JSON.stringify({
+              clientId: targetClientId,
+              petId: targetPetId,
+              scheduledAt: isoDate,
+              reason: apptReason,
+            }),
+          });
+          const apptMonth = apptDay.slice(0, 7);
+          if (apptMonth === calendarMonth) {
+            setAppointments((prev) => [...prev, res.appointment]);
+          } else {
+            setCalendarMonth(apptMonth);
+          }
+          void loadAppointments(apptMonth);
         } else {
-          setCalendarMonth(apptMonth);
+          setNotice('Cliente y paciente registrados correctamente.');
         }
         setApptNewClientMode(false);
         setApptReason('');
         setModal(null);
-        void loadAppointments(apptMonth);
         if (apptNewClientMode) void loadBase();
       } catch (err) {
         setError(err instanceof ApiClientError ? err.message : 'Error al agendar turno.');
@@ -971,6 +1026,7 @@ export function VeterinaryPage() {
             yearMonth={calendarMonth}
             selectedDay={selectedDay}
             countsByDate={countsByDate}
+            activeCountsByDate={activeCountsByDate}
             onPrevMonth={() => {
               setSelectedDay(null);
               setCalendarMonth((m) => shiftYearMonth(m, -1));
@@ -980,11 +1036,88 @@ export function VeterinaryPage() {
               setCalendarMonth((m) => shiftYearMonth(m, 1));
             }}
             onToday={() => {
-              setSelectedDay(null);
-              setCalendarMonth(new Date().toISOString().slice(0, 7));
+              const today = getTodayLocalIso();
+              setSelectedDay(today);
+              setCalendarMonth(today.slice(0, 7));
             }}
             onSelectDay={setSelectedDay}
           />
+
+          {selectedDay ? (
+            <div className="card" style={{ display: 'grid', gap: '0.75rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                <div>
+                  <strong style={{ fontSize: '1rem' }}>Horarios del {selectedDay}</strong>
+                  <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                    {isDayUnavailable(selectedDay, activeCountsByDate[selectedDay] ?? 0)
+                      ? 'Día no disponible para nuevos turnos (pasado, domingo o completo).'
+                      : 'Tocá un horario disponible para agendar un turno.'}
+                  </div>
+                </div>
+                <span className={`badge ${isDayUnavailable(selectedDay, activeCountsByDate[selectedDay] ?? 0) ? 'badge-danger' : 'badge-success'}`}>
+                  {isDayUnavailable(selectedDay, activeCountsByDate[selectedDay] ?? 0) ? '✕ No disponible' : 'Disponible'}
+                </span>
+              </div>
+
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(110px, 1fr))',
+                  gap: '0.45rem',
+                }}
+              >
+                {CLINIC_TIME_SLOTS.map((slot) => {
+                  const booked = occupiedSlotsByDate[selectedDay]?.get(slot);
+                  const dayClosed = selectedDay < getTodayLocalIso() || new Date(`${selectedDay}T12:00:00`).getDay() === 0;
+                  const unavailable = Boolean(booked) || dayClosed;
+                  const bookedClient = booked ? clientMap.get(booked.clientId)?.fullName : undefined;
+
+                  return (
+                    <button
+                      key={slot}
+                      type="button"
+                      disabled={unavailable}
+                      title={
+                        booked
+                          ? `Ocupado: ${bookedClient ?? 'Turno'} — ${booked.reason}`
+                          : dayClosed
+                            ? 'Día no disponible'
+                            : `Agendar a las ${slot}`
+                      }
+                      onClick={() => openAppointmentModal(false, '', '', selectedDay, slot)}
+                      style={{
+                        padding: '0.5rem 0.55rem',
+                        borderRadius: 8,
+                        border: unavailable ? '1px solid #fecdd3' : '1px solid #a7f3d0',
+                        background: unavailable ? '#fff1f2' : '#f0fdf4',
+                        color: unavailable ? '#be123c' : '#047857',
+                        cursor: unavailable ? 'not-allowed' : 'pointer',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 2,
+                        fontSize: '0.84rem',
+                        fontWeight: 600,
+                        opacity: dayClosed && !booked ? 0.65 : 1,
+                      }}
+                    >
+                      <span>{unavailable ? `✕ ${slot}` : slot}</span>
+                      {booked && (
+                        <span style={{ fontSize: '0.68rem', fontWeight: 500, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {bookedClient ?? 'Ocupado'}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', padding: '0 0.25rem' }}>
+              Seleccioná un día del calendario para ver sus horarios disponibles y ocupados (✕).
+            </div>
+          )}
 
           <div style={{ display: 'grid', gap: '0.75rem' }}>
             {visibleAppointments.length === 0 ? (
@@ -1010,7 +1143,7 @@ export function VeterinaryPage() {
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '0.5rem' }}>
                       <div>
                         <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-                          {a.scheduledAt.replace('T', ' ').slice(0, 16)}
+                          {toLocalDateKey(a.scheduledAt)} {toLocalTimeKey(a.scheduledAt)}
                         </div>
                         <strong style={{ fontSize: '1.05rem' }}>{a.reason}</strong>
                       </div>
@@ -1444,7 +1577,17 @@ export function VeterinaryPage() {
         </form>
       </Modal>
 
-      <Modal open={modal === 'appointment'} title="Agendar Turno" onClose={() => setModal(null)}>
+      <Modal
+        open={modal === 'appointment'}
+        title={
+          apptNewClientMode
+            ? apptScheduleNow
+              ? 'Nuevo Cliente, Paciente y Turno'
+              : 'Nuevo Cliente y Paciente'
+            : 'Agendar Turno'
+        }
+        onClose={() => setModal(null)}
+      >
         <form onSubmit={handleCreateAppointment}>
           {error && <div className="alert-error">{error}</div>}
 
@@ -1603,10 +1746,122 @@ export function VeterinaryPage() {
             </div>
           )}
 
-          <div className="field"><label>Fecha y hora</label><input type="datetime-local" value={apptDate} onChange={(e) => setApptDate(e.target.value)} required /></div>
-          <div className="field"><label>Motivo</label><input value={apptReason} onChange={(e) => setApptReason(e.target.value)} minLength={2} required /></div>
+          {apptNewClientMode && (
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.5rem',
+                cursor: 'pointer',
+                marginBottom: '0.85rem',
+                fontWeight: 600,
+                fontSize: '0.88rem',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={apptScheduleNow}
+                onChange={(e) => setApptScheduleNow(e.target.checked)}
+                style={{ width: 16, height: 16 }}
+              />
+              <span>Agendar un turno ahora (opcional)</span>
+            </label>
+          )}
+
+          {(!apptNewClientMode || apptScheduleNow) && (
+            <>
+              <div className="field">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                  <label style={{ margin: 0 }}>Fecha</label>
+                  <span
+                    className={`badge ${
+                      isDayUnavailable(apptDay, activeCountsByDate[apptDay] ?? 0)
+                        ? 'badge-danger'
+                        : 'badge-success'
+                    }`}
+                  >
+                    {isDayUnavailable(apptDay, activeCountsByDate[apptDay] ?? 0)
+                      ? '✕ Día no disponible'
+                      : 'Día disponible'}
+                  </span>
+                </div>
+                <input
+                  type="date"
+                  value={apptDay}
+                  onChange={(e) => {
+                    const nextDay = e.target.value;
+                    setApptDay(nextDay);
+                    if (nextDay && nextDay.slice(0, 7) !== calendarMonth) {
+                      void loadAppointments(nextDay.slice(0, 7));
+                    }
+                  }}
+                  required
+                />
+              </div>
+
+              <div className="field">
+                <label>Horario (disponibles / ocupados con ✕)</label>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fill, minmax(76px, 1fr))',
+                    gap: '0.35rem',
+                  }}
+                >
+                  {CLINIC_TIME_SLOTS.map((slot) => {
+                    const booked = occupiedSlotsByDate[apptDay]?.get(slot);
+                    const dayClosed = apptDay < getTodayLocalIso() || new Date(`${apptDay}T12:00:00`).getDay() === 0;
+                    const unavailable = Boolean(booked) || dayClosed;
+                    const isSelected = apptTime === slot && !unavailable;
+
+                    return (
+                      <button
+                        key={slot}
+                        type="button"
+                        disabled={unavailable}
+                        onClick={() => setApptTime(slot)}
+                        style={{
+                          padding: '0.4rem 0.25rem',
+                          borderRadius: 7,
+                          fontSize: '0.8rem',
+                          fontWeight: 600,
+                          cursor: unavailable ? 'not-allowed' : 'pointer',
+                          border: isSelected
+                            ? '2px solid var(--primary)'
+                            : unavailable
+                              ? '1px solid #fecdd3'
+                              : '1px solid #a7f3d0',
+                          background: isSelected
+                            ? 'var(--primary)'
+                            : unavailable
+                              ? '#fff1f2'
+                              : '#f0fdf4',
+                          color: isSelected
+                            ? '#fff'
+                            : unavailable
+                              ? '#be123c'
+                              : '#047857',
+                        }}
+                      >
+                        {unavailable ? `✕ ${slot}` : slot}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="field"><label>Motivo</label><input value={apptReason} onChange={(e) => setApptReason(e.target.value)} minLength={2} required /></div>
+            </>
+          )}
+
           <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={(!apptNewClientMode && !apptClientId) || submitting}>
-            {submitting ? 'Guardando...' : apptNewClientMode ? 'Crear Cliente, Paciente y Turno' : 'Confirmar Turno'}
+            {submitting
+              ? 'Guardando...'
+              : apptNewClientMode
+                ? apptScheduleNow
+                  ? 'Crear Cliente, Paciente y Turno'
+                  : 'Guardar Cliente y Paciente'
+                : 'Confirmar Turno'}
           </button>
         </form>
       </Modal>

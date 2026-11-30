@@ -1,5 +1,26 @@
 # Bitácora de Cambios Seguros
 
+## Cambio 2026-11-30 (12): Turno opcional en Nuevo Cliente y UX de Calendario con disponibilidad de días y horarios (✕)
+
+### Alcance e Impacto
+- `apps/web/src/components/CalendarGrid.tsx`: Indicadores visuales de días disponibles (verde), días con turnos agendados y días no disponibles/cerrados/completos con cruz (`✕`), más leyenda explicativa.
+- `apps/web/src/modules/veterinary/VeterinaryPage.tsx`:
+  - En el flujo unificado **Nuevo Cliente**, el turno es ahora opcional mediante la casilla `Agendar un turno ahora (opcional)` (por defecto desactivada al abrir desde `+ Nuevo Cliente`).
+  - En la pestaña **Calendario** y en la modal **Agendar Turno**, panel interactivo de horarios (`09:00` a `19:00` cada 30 min) mostrando horarios disponibles en verde (clickeables para agendar) y horarios ocupados o en días cerrados con cruz (`✕`).
+  - Normalización a fecha y hora local (`toLocalDateKey` / `toLocalTimeKey`) para coincidencia exacta entre turnos guardados y grilla de horarios.
+
+### Análisis de riesgos y mitigaciones
+
+| Riesgo identificado | Probabilidad | Impacto | Nivel | Mitigación |
+|---|---:|---:|---|---|
+| Desfase horario UTC vs local al comparar turnos | 2 | 4 | 8 - Moderado | Conversión explícita con `toLocalDateKey` y `toLocalTimeKey` |
+| Días en otro mes al cambiar fecha en modal | 1 | 3 | 3 - Bajo | Carga automática de turnos del mes seleccionado al cambiar `<input type="date">` |
+
+**Riesgo residual:** Muy bajo.
+**Plan de recuperación:** Revertir el commit vía Git; sin cambios en backend ni en datos persistidos en R2.
+
+---
+
 ## Cambio 2026-11-30 (11): Nuevo Cliente en barra principal, botón Cobrarle sobre Historia Clínica y gestión integral desde Ver Historia
 
 ### Alcance e Impacto
