@@ -5,11 +5,13 @@ export function Modal({
   open,
   title,
   onClose,
+  maxWidth,
   children,
 }: {
   open: boolean;
   title: string;
   onClose: () => void;
+  maxWidth?: number;
   children: React.ReactNode;
 }) {
   useEffect(() => {
@@ -33,7 +35,7 @@ export function Modal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal-panel">
+      <div className="modal-panel" style={maxWidth ? { maxWidth } : undefined}>
         <div className="modal-header">
           <h2 className="modal-title">{title}</h2>
           <button

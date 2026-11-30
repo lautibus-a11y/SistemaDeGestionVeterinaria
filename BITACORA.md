@@ -1,5 +1,28 @@
 # Bitácora de Cambios Seguros
 
+## Cambio 2026-11-30 (10): Mejoras UX en Pacientes, Turnos y Ficha Clínica
+
+### Alcance e Impacto
+- `apps/web/src/components/ui.tsx`: Prop opcional `maxWidth` en `Modal` para soportar vistas amplias como la historia clínica.
+- `apps/web/src/modules/veterinary/VeterinaryPage.tsx`:
+  - Selector de unidad de edad (`Meses` / `Años`) en alta y edición de mascotas y en alta unificada desde turnos, manteniendo `estimatedAgeMonths` intacto en API.
+  - Selectores de archivo personalizados en español (`Seleccionar fotografía` / `Seleccionar archivo`) reemplazando el texto nativo en inglés del navegador.
+  - Flujo unificado `+ Nuevo cliente` dentro de `Agendar Turno` para crear Cliente, Paciente (con foto opcional) y Turno en una sola operación.
+  - `Ver Historia` en Pacientes ahora se abre dentro de un `<Modal maxWidth={840}>` en lugar de renderizarse debajo de la tabla.
+
+### Análisis de riesgos y mitigaciones
+
+| Riesgo identificado | Probabilidad | Impacto | Nivel | Mitigación |
+|---|---:|---:|---|---|
+| Fallo parcial en flujo unificado Cliente + Paciente + Turno | 2 | 3 | 6 - Moderado | Cada paso actualiza el estado local al completarse y el error se muestra claramente sin perder los datos del formulario |
+| Conversión imprecisa entre años y meses al editar mascota | 1 | 2 | 2 - Bajo | Conversión con `Math.round(val * 12)` y detección automática de múltiplos exactos de 12 al editar |
+| Superposición de modales al abrir sub-formularios desde Historia Clínica | 1 | 3 | 3 - Bajo | Los sub-modales clínicos se renderizan después del modal de Historia Clínica para mantener el orden de apilamiento |
+
+**Riesgo residual:** Muy bajo.
+**Plan de recuperación:** Revertir el commit vía Git; sin cambios en backend ni en datos persistidos en R2.
+
+---
+
 ## Cambio 2026-11-29 (9): Panel persistente de ventas, optimización R2, consulta automática y soft delete
 
 ### Alcance e Impacto

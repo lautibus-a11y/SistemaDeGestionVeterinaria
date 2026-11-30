@@ -146,6 +146,7 @@ export function VeterinaryPage() {
   const [petSpecies, setPetSpecies] = useState<PetSpecies>('DOG');
   const [petBreed, setPetBreed] = useState('');
   const [petAgeMonths, setPetAgeMonths] = useState('');
+  const [petAgeUnit, setPetAgeUnit] = useState<'months' | 'years'>('months');
   const [petWeightKg, setPetWeightKg] = useState('');
   const [petPhotoFile, setPetPhotoFile] = useState<File | null>(null);
   const [petClientId, setPetClientId] = useState('');
@@ -169,7 +170,8 @@ export function VeterinaryPage() {
   const [procDesc, setProcDesc] = useState('');
   const [attachFile, setAttachFile] = useState<File | null>(null);
 
-  // Appointment form (with dynamic client search + pet selector)
+  // Appointment form (with dynamic client search + pet selector + unified new client)
+  const [apptNewClientMode, setApptNewClientMode] = useState(false);
   const [apptClientQuery, setApptClientQuery] = useState('');
   const [apptClientId, setApptClientId] = useState('');
   const [apptPetId, setApptPetId] = useState('');
@@ -273,7 +275,21 @@ export function VeterinaryPage() {
 
   const openModal = (m: typeof modal) => {
     setError(null);
+    if (m === 'appointment') {
+      setApptNewClientMode(false);
+    }
+    if (m === 'pet') {
+      setPetAgeUnit('months');
+    }
     setModal(m);
+  };
+
+  const toEstimatedAgeMonths = (rawValue: string, unit: 'months' | 'years'): number | undefined => {
+    const trimmed = rawValue.trim();
+    if (!trimmed) return undefined;
+    const num = Number(trimmed);
+    if (!Number.isFinite(num) || num < 0) return undefined;
+    return unit === 'years' ? Math.round(num * 12) : Math.round(num);
   };
 
   const uploadPetPhotoIfSelected = async (petId: string): Promise<PetItem | null> => {
@@ -346,7 +362,7 @@ export function VeterinaryPage() {
             name: petName,
             species: petSpecies,
             breed: petBreed || undefined,
-            estimatedAgeMonths: petAgeMonths ? Number(petAgeMonths) : undefined,
+            estimatedAgeMonths: toEstimatedAgeMonths(petAgeMonths, petAgeUnit),
             weightKg: petWeightKg ? Number(petWeightKg) : undefined,
             sex: 'UNKNOWN',
             allergies: petAllergies.split(',').map((s) => s.trim()).filter(Boolean),
@@ -364,6 +380,7 @@ export function VeterinaryPage() {
         setPetName('');
         setPetBreed('');
         setPetAgeMonths('');
+        setPetAgeUnit('months');
         setPetWeightKg('');
         setPetPhotoFile(null);
         setPetAllergies('');
@@ -387,7 +404,7 @@ export function VeterinaryPage() {
             name: petName,
             species: petSpecies,
             breed: petBreed || undefined,
-            estimatedAgeMonths: petAgeMonths ? Number(petAgeMonths) : undefined,
+            estimatedAgeMonths: toEstimatedAgeMonths(petAgeMonths, petAgeUnit),
             weightKg: petWeightKg ? Number(petWeightKg) : undefined,
             allergies: petAllergies.split(',').map((s) => s.trim()).filter(Boolean),
           }),
@@ -576,19 +593,67 @@ export function VeterinaryPage() {
 
   const handleCreateAppointment = async (e: FormEvent) => {
     e.preventDefault();
-    if (!apptClientId) {
+    if (!apptNewClientMode && !apptClientId) {
       setError('Seleccioná un cliente de la lista.');
       return;
     }
     setError(null);
     await runLocked(async () => {
       try {
+        let targetClientId = apptClientId;
+        let targetPetId = apptPetId || undefined;
+
+        if (apptNewClientMode) {
+          const clientRes = await apiRequest<{ client: ClientItem }>('/api/veterinary/clients', {
+            method: 'POST',
+            body: JSON.stringify({
+              fullName: clientName,
+              phone: clientPhone,
+              documentNumber: clientDoc || undefined,
+            }),
+          });
+          targetClientId = clientRes.client.id;
+          setClients((prev) => [...prev, clientRes.client]);
+
+          const petRes = await apiRequest<{ pet: PetItem }>('/api/veterinary/pets', {
+            method: 'POST',
+            body: JSON.stringify({
+              name: petName,
+              species: petSpecies,
+              breed: petBreed || undefined,
+              estimatedAgeMonths: toEstimatedAgeMonths(petAgeMonths, petAgeUnit),
+              weightKg: petWeightKg ? Number(petWeightKg) : undefined,
+              sex: 'UNKNOWN',
+              allergies: [],
+              clientIds: [targetClientId],
+            }),
+          });
+          let createdPet = petRes.pet;
+          const withPhoto = await uploadPetPhotoIfSelected(createdPet.id);
+          if (withPhoto) createdPet = withPhoto;
+          targetPetId = createdPet.id;
+          setPets((prev) => [
+            ...prev,
+            { ...createdPet, lastWeightKg: petWeightKg ? Number(petWeightKg) : undefined },
+          ]);
+
+          setClientName('');
+          setClientPhone('');
+          setClientDoc('');
+          setPetName('');
+          setPetBreed('');
+          setPetAgeMonths('');
+          setPetAgeUnit('months');
+          setPetWeightKg('');
+          setPetPhotoFile(null);
+        }
+
         const isoDate = new Date(apptDate).toISOString();
         const res = await apiRequest<{ appointment: AppointmentItem }>('/api/veterinary/appointments', {
           method: 'POST',
           body: JSON.stringify({
-            clientId: apptClientId,
-            petId: apptPetId || undefined,
+            clientId: targetClientId,
+            petId: targetPetId,
             scheduledAt: isoDate,
             reason: apptReason,
           }),
@@ -599,9 +664,11 @@ export function VeterinaryPage() {
         } else {
           setCalendarMonth(apptMonth);
         }
+        setApptNewClientMode(false);
         setApptReason('');
         setModal(null);
         void loadAppointments(apptMonth);
+        if (apptNewClientMode) void loadBase();
       } catch (err) {
         setError(err instanceof ApiClientError ? err.message : 'Error al agendar turno.');
       }
@@ -872,200 +939,6 @@ export function VeterinaryPage() {
               </div>
             )}
           </div>
-
-          {selectedPet && (
-            <div className="card" style={{ borderColor: 'var(--primary-border)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1rem' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
-                  <PetAvatar petId={selectedPet.pet.id} photoKey={selectedPet.pet.photoKey} name={selectedPet.pet.name} size={64} />
-                  <div>
-                    <span className="badge badge-success" style={{ marginBottom: '0.25rem' }}>
-                      {SPECIES_LABEL[selectedPet.pet.species]}{selectedPet.pet.breed ? ` · ${selectedPet.pet.breed}` : ''}
-                    </span>
-                    <h2 style={{ margin: 0, fontSize: '1.2rem' }}>{selectedPet.pet.name}</h2>
-                    <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-                      Edad: {formatAge(selectedPet.pet.estimatedAgeMonths)} · Peso: {selectedPet.weights[0]?.weightKg ? `${selectedPet.weights[0].weightKg} kg` : 'Sin registro'}
-                    </div>
-                    {selectedPet.pet.allergies.length > 0 && (
-                      <div style={{ marginTop: '0.35rem', display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
-                        {selectedPet.pet.allergies.map((a) => (<span key={a} className="badge badge-danger">Alergia: {a}</span>))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={() => {
-                      const ownerId = selectedPet.pet.clientIds[0] ?? '';
-                      const ownerName = clientMap.get(ownerId)?.fullName ?? '';
-                      openNewSale({
-                        clientId: ownerId,
-                        clientName: ownerName,
-                        petId: selectedPet.pet.id,
-                        petName: selectedPet.pet.name,
-                        item: {
-                          itemType: 'CONSULTATION',
-                          description: `Consulta - ${selectedPet.pet.name}`,
-                          quantity: 1,
-                          unitPrice: 10000,
-                        },
-                      });
-                    }}
-                  >
-                    Cobrar Consulta
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => {
-                      setPetName(selectedPet.pet.name);
-                      setPetSpecies(selectedPet.pet.species);
-                      setPetBreed(selectedPet.pet.breed ?? '');
-                      setPetAgeMonths(selectedPet.pet.estimatedAgeMonths !== undefined ? String(selectedPet.pet.estimatedAgeMonths) : '');
-                      setPetWeightKg(selectedPet.weights[0]?.weightKg !== undefined ? String(selectedPet.weights[0].weightKg) : '');
-                      setPetPhotoFile(null);
-                      setPetAllergies(selectedPet.pet.allergies.join(', '));
-                      openModal('editPet');
-                    }}
-                  >
-                    Editar Mascota
-                  </button>
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSelectedPet(null)}>Cerrar</button>
-                </div>
-              </div>
-
-              <div className="segmented" style={{ marginBottom: '1rem', flexWrap: 'wrap' }}>
-                {(
-                  [
-                    ['consultations', `Consultas (${selectedPet.consultations.length})`],
-                    ['treatments', `Tratamientos (${selectedPet.treatments.length})`],
-                    ['vaccinations', `Vacunas (${selectedPet.vaccinations.length})`],
-                    ['dewormings', `Desparasit. (${selectedPet.dewormings.length})`],
-                    ['weights', `Peso (${selectedPet.weights.length})`],
-                    ['procedures', `Procedimientos (${selectedPet.procedures.length})`],
-                    ['attachments', `Adjuntos (${selectedPet.attachments.length})`],
-                  ] as const
-                ).map(([key, label]) => (
-                  <button key={key} type="button" className={`segmented-btn ${clinicalTab === key ? 'active' : ''}`} onClick={() => setClinicalTab(key)}>
-                    {label}
-                  </button>
-                ))}
-              </div>
-
-              {clinicalTab === 'consultations' && (
-                <div>
-                  <button type="button" className="btn btn-primary btn-sm" style={{ marginBottom: '0.75rem' }} onClick={() => openModal('consultation')}>
-                    <IconPlus size={14} /> <span>Nueva Consulta</span>
-                  </button>
-                  {selectedPet.consultations.map((c) => (
-                    <div key={c.id} className="card" style={{ marginBottom: '0.5rem', background: 'var(--surface-subtle)', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.5rem' }}>
-                      <div>
-                        <strong>{c.reason}</strong> <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>({c.date.slice(0, 10)})</span>
-                        {c.definitiveDiagnosis && <div style={{ fontSize: '0.85rem' }}>Dx: {c.definitiveDiagnosis}</div>}
-                      </div>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => {
-                          setEditingConsultId(c.id);
-                          setConsultReason(c.reason);
-                          setConsultWeight(c.weightKg !== undefined ? String(c.weightKg) : '');
-                          setConsultDiagnosis(c.definitiveDiagnosis ?? '');
-                          openModal('editConsultation');
-                        }}
-                      >
-                        Completar
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {clinicalTab === 'treatments' && (
-                <div>
-                  <button type="button" className="btn btn-primary btn-sm" style={{ marginBottom: '0.75rem' }} onClick={() => openModal('treatment')}>
-                    <IconPlus size={14} /> <span>Nuevo Tratamiento</span>
-                  </button>
-                  {selectedPet.treatments.map((t) => (
-                    <div key={t.id} className="card" style={{ marginBottom: '0.5rem', background: 'var(--surface-subtle)' }}>
-                      <strong>{t.name}</strong> — {t.dosage} · {t.frequency}
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {clinicalTab === 'vaccinations' && (
-                <div>
-                  <button type="button" className="btn btn-primary btn-sm" style={{ marginBottom: '0.75rem' }} onClick={() => openModal('vaccination')}>
-                    <IconPlus size={14} /> <span>Registrar Vacuna</span>
-                  </button>
-                  {selectedPet.vaccinations.map((v) => (
-                    <div key={v.id} className="card" style={{ marginBottom: '0.5rem', background: 'var(--surface-subtle)' }}>
-                      <strong>{v.vaccineName}</strong> ({v.appliedAt.slice(0, 10)})
-                      {v.nextDueAt && <span style={{ fontSize: '0.82rem' }}> · Próxima: {v.nextDueAt.slice(0, 10)}</span>}
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {clinicalTab === 'dewormings' && (
-                <div>
-                  <button type="button" className="btn btn-primary btn-sm" style={{ marginBottom: '0.75rem' }} onClick={() => openModal('deworming')}>
-                    <IconPlus size={14} /> <span>Registrar Desparasitación</span>
-                  </button>
-                  {selectedPet.dewormings.map((d) => (
-                    <div key={d.id} className="card" style={{ marginBottom: '0.5rem', background: 'var(--surface-subtle)' }}>
-                      <strong>{d.productName}</strong> {d.dose ? `(${d.dose})` : ''} · {d.appliedAt.slice(0, 10)}
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {clinicalTab === 'weights' && (
-                <div>
-                  <button type="button" className="btn btn-primary btn-sm" style={{ marginBottom: '0.75rem' }} onClick={() => openModal('weight')}>
-                    <IconPlus size={14} /> <span>Registrar Peso</span>
-                  </button>
-                  {selectedPet.weights.map((w) => (
-                    <div key={w.id} className="card" style={{ marginBottom: '0.5rem', background: 'var(--surface-subtle)' }}>
-                      <strong>{w.weightKg} kg</strong> — {w.recordedAt.slice(0, 10)} ({labelOf(WEIGHT_SOURCE_LABEL, w.source)})
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {clinicalTab === 'procedures' && (
-                <div>
-                  <button type="button" className="btn btn-primary btn-sm" style={{ marginBottom: '0.75rem' }} onClick={() => openModal('procedure')}>
-                    <IconPlus size={14} /> <span>Registrar Procedimiento</span>
-                  </button>
-                  {selectedPet.procedures.map((p) => (
-                    <div key={p.id} className="card" style={{ marginBottom: '0.5rem', background: 'var(--surface-subtle)' }}>
-                      <strong>{p.type}</strong> ({p.performedAt.slice(0, 10)}) — {p.description}
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {clinicalTab === 'attachments' && (
-                <div>
-                  <button type="button" className="btn btn-primary btn-sm" style={{ marginBottom: '0.75rem' }} onClick={() => openModal('attachment')}>
-                    <IconPlus size={14} /> <span>Subir Adjunto</span>
-                  </button>
-                  {selectedPet.attachments.map((att) => (
-                    <div key={att.id} className="card" style={{ marginBottom: '0.5rem', background: 'var(--surface-subtle)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span>{att.fileName}</span>
-                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleViewAttachment(selectedPet.pet.id, att.id, att.fileName)}>
-                        Descargar
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
         </div>
       )}
 
@@ -1186,6 +1059,214 @@ export function VeterinaryPage() {
         </div>
       )}
 
+      {/* Modal Historia Clínica (pantalla completa / modal amplia) */}
+      <Modal
+        open={Boolean(selectedPet)}
+        title={selectedPet ? `Historia Clínica — ${selectedPet.pet.name}` : 'Historia Clínica'}
+        onClose={() => setSelectedPet(null)}
+        maxWidth={840}
+      >
+        {selectedPet && (
+          <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
+                <PetAvatar petId={selectedPet.pet.id} photoKey={selectedPet.pet.photoKey} name={selectedPet.pet.name} size={64} />
+                <div>
+                  <span className="badge badge-success" style={{ marginBottom: '0.25rem' }}>
+                    {SPECIES_LABEL[selectedPet.pet.species]}{selectedPet.pet.breed ? ` · ${selectedPet.pet.breed}` : ''}
+                  </span>
+                  <h2 style={{ margin: 0, fontSize: '1.2rem' }}>{selectedPet.pet.name}</h2>
+                  <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                    Edad: {formatAge(selectedPet.pet.estimatedAgeMonths)} · Peso: {selectedPet.weights[0]?.weightKg ? `${selectedPet.weights[0].weightKg} kg` : 'Sin registro'}
+                  </div>
+                  {selectedPet.pet.allergies.length > 0 && (
+                    <div style={{ marginTop: '0.35rem', display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                      {selectedPet.pet.allergies.map((a) => (<span key={a} className="badge badge-danger">Alergia: {a}</span>))}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => {
+                    const ownerId = selectedPet.pet.clientIds[0] ?? '';
+                    const ownerName = clientMap.get(ownerId)?.fullName ?? '';
+                    openNewSale({
+                      clientId: ownerId,
+                      clientName: ownerName,
+                      petId: selectedPet.pet.id,
+                      petName: selectedPet.pet.name,
+                      item: {
+                        itemType: 'CONSULTATION',
+                        description: `Consulta - ${selectedPet.pet.name}`,
+                        quantity: 1,
+                        unitPrice: 10000,
+                      },
+                    });
+                  }}
+                >
+                  Cobrar Consulta
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    const months = selectedPet.pet.estimatedAgeMonths;
+                    setPetName(selectedPet.pet.name);
+                    setPetSpecies(selectedPet.pet.species);
+                    setPetBreed(selectedPet.pet.breed ?? '');
+                    if (months !== undefined && months >= 12 && months % 12 === 0) {
+                      setPetAgeUnit('years');
+                      setPetAgeMonths(String(months / 12));
+                    } else {
+                      setPetAgeUnit('months');
+                      setPetAgeMonths(months !== undefined ? String(months) : '');
+                    }
+                    setPetWeightKg(selectedPet.weights[0]?.weightKg !== undefined ? String(selectedPet.weights[0].weightKg) : '');
+                    setPetPhotoFile(null);
+                    setPetAllergies(selectedPet.pet.allergies.join(', '));
+                    openModal('editPet');
+                  }}
+                >
+                  Editar Mascota
+                </button>
+              </div>
+            </div>
+
+            <div className="segmented" style={{ marginBottom: '1rem', flexWrap: 'wrap' }}>
+              {(
+                [
+                  ['consultations', `Consultas (${selectedPet.consultations.length})`],
+                  ['treatments', `Tratamientos (${selectedPet.treatments.length})`],
+                  ['vaccinations', `Vacunas (${selectedPet.vaccinations.length})`],
+                  ['dewormings', `Desparasit. (${selectedPet.dewormings.length})`],
+                  ['weights', `Peso (${selectedPet.weights.length})`],
+                  ['procedures', `Procedimientos (${selectedPet.procedures.length})`],
+                  ['attachments', `Adjuntos (${selectedPet.attachments.length})`],
+                ] as const
+              ).map(([key, label]) => (
+                <button key={key} type="button" className={`segmented-btn ${clinicalTab === key ? 'active' : ''}`} onClick={() => setClinicalTab(key)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {clinicalTab === 'consultations' && (
+              <div>
+                <button type="button" className="btn btn-primary btn-sm" style={{ marginBottom: '0.75rem' }} onClick={() => openModal('consultation')}>
+                  <IconPlus size={14} /> <span>Nueva Consulta</span>
+                </button>
+                {selectedPet.consultations.map((c) => (
+                  <div key={c.id} className="card" style={{ marginBottom: '0.5rem', background: 'var(--surface-subtle)', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.5rem' }}>
+                    <div>
+                      <strong>{c.reason}</strong> <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>({c.date.slice(0, 10)})</span>
+                      {c.definitiveDiagnosis && <div style={{ fontSize: '0.85rem' }}>Dx: {c.definitiveDiagnosis}</div>}
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => {
+                        setEditingConsultId(c.id);
+                        setConsultReason(c.reason);
+                        setConsultWeight(c.weightKg !== undefined ? String(c.weightKg) : '');
+                        setConsultDiagnosis(c.definitiveDiagnosis ?? '');
+                        openModal('editConsultation');
+                      }}
+                    >
+                      Completar
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {clinicalTab === 'treatments' && (
+              <div>
+                <button type="button" className="btn btn-primary btn-sm" style={{ marginBottom: '0.75rem' }} onClick={() => openModal('treatment')}>
+                  <IconPlus size={14} /> <span>Nuevo Tratamiento</span>
+                </button>
+                {selectedPet.treatments.map((t) => (
+                  <div key={t.id} className="card" style={{ marginBottom: '0.5rem', background: 'var(--surface-subtle)' }}>
+                    <strong>{t.name}</strong> — {t.dosage} · {t.frequency}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {clinicalTab === 'vaccinations' && (
+              <div>
+                <button type="button" className="btn btn-primary btn-sm" style={{ marginBottom: '0.75rem' }} onClick={() => openModal('vaccination')}>
+                  <IconPlus size={14} /> <span>Registrar Vacuna</span>
+                </button>
+                {selectedPet.vaccinations.map((v) => (
+                  <div key={v.id} className="card" style={{ marginBottom: '0.5rem', background: 'var(--surface-subtle)' }}>
+                    <strong>{v.vaccineName}</strong> ({v.appliedAt.slice(0, 10)})
+                    {v.nextDueAt && <span style={{ fontSize: '0.82rem' }}> · Próxima: {v.nextDueAt.slice(0, 10)}</span>}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {clinicalTab === 'dewormings' && (
+              <div>
+                <button type="button" className="btn btn-primary btn-sm" style={{ marginBottom: '0.75rem' }} onClick={() => openModal('deworming')}>
+                  <IconPlus size={14} /> <span>Registrar Desparasitación</span>
+                </button>
+                {selectedPet.dewormings.map((d) => (
+                  <div key={d.id} className="card" style={{ marginBottom: '0.5rem', background: 'var(--surface-subtle)' }}>
+                    <strong>{d.productName}</strong> {d.dose ? `(${d.dose})` : ''} · {d.appliedAt.slice(0, 10)}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {clinicalTab === 'weights' && (
+              <div>
+                <button type="button" className="btn btn-primary btn-sm" style={{ marginBottom: '0.75rem' }} onClick={() => openModal('weight')}>
+                  <IconPlus size={14} /> <span>Registrar Peso</span>
+                </button>
+                {selectedPet.weights.map((w) => (
+                  <div key={w.id} className="card" style={{ marginBottom: '0.5rem', background: 'var(--surface-subtle)' }}>
+                    <strong>{w.weightKg} kg</strong> — {w.recordedAt.slice(0, 10)} ({labelOf(WEIGHT_SOURCE_LABEL, w.source)})
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {clinicalTab === 'procedures' && (
+              <div>
+                <button type="button" className="btn btn-primary btn-sm" style={{ marginBottom: '0.75rem' }} onClick={() => openModal('procedure')}>
+                  <IconPlus size={14} /> <span>Registrar Procedimiento</span>
+                </button>
+                {selectedPet.procedures.map((p) => (
+                  <div key={p.id} className="card" style={{ marginBottom: '0.5rem', background: 'var(--surface-subtle)' }}>
+                    <strong>{p.type}</strong> ({p.performedAt.slice(0, 10)}) — {p.description}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {clinicalTab === 'attachments' && (
+              <div>
+                <button type="button" className="btn btn-primary btn-sm" style={{ marginBottom: '0.75rem' }} onClick={() => openModal('attachment')}>
+                  <IconPlus size={14} /> <span>Subir Adjunto</span>
+                </button>
+                {selectedPet.attachments.map((att) => (
+                  <div key={att.id} className="card" style={{ marginBottom: '0.5rem', background: 'var(--surface-subtle)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span>{att.fileName}</span>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleViewAttachment(selectedPet.pet.id, att.id, att.fileName)}>
+                      Descargar
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
+
       {/* Modals */}
       <Modal open={modal === 'client'} title="Nuevo Cliente" onClose={() => setModal(null)}>
         <form onSubmit={handleCreateClient}>
@@ -1225,7 +1306,38 @@ export function VeterinaryPage() {
             <div className="field"><label>Raza</label><input value={petBreed} onChange={(e) => setPetBreed(e.target.value)} placeholder="Ej. Labrador" /></div>
           </div>
           <div className="grid-2">
-            <div className="field"><label>Edad (en meses)</label><input type="number" min="0" max="480" value={petAgeMonths} onChange={(e) => setPetAgeMonths(e.target.value)} placeholder="Ej. 24" /></div>
+            <div className="field">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                <label style={{ margin: 0 }}>Edad</label>
+                <div className="segmented">
+                  <button
+                    type="button"
+                    className={`segmented-btn ${petAgeUnit === 'months' ? 'active' : ''}`}
+                    style={{ padding: '0.2rem 0.55rem', fontSize: '0.75rem' }}
+                    onClick={() => setPetAgeUnit('months')}
+                  >
+                    Meses
+                  </button>
+                  <button
+                    type="button"
+                    className={`segmented-btn ${petAgeUnit === 'years' ? 'active' : ''}`}
+                    style={{ padding: '0.2rem 0.55rem', fontSize: '0.75rem' }}
+                    onClick={() => setPetAgeUnit('years')}
+                  >
+                    Años
+                  </button>
+                </div>
+              </div>
+              <input
+                type="number"
+                min="0"
+                max={petAgeUnit === 'years' ? '40' : '480'}
+                step={petAgeUnit === 'years' ? '0.5' : '1'}
+                value={petAgeMonths}
+                onChange={(e) => setPetAgeMonths(e.target.value)}
+                placeholder={petAgeUnit === 'years' ? 'Ej. 2' : 'Ej. 24'}
+              />
+            </div>
             <div className="field"><label>Peso (kg)</label><input type="number" step="0.1" min="0.1" max="300" value={petWeightKg} onChange={(e) => setPetWeightKg(e.target.value)} placeholder="Ej. 12.5" /></div>
           </div>
           {modal === 'pet' && (
@@ -1239,7 +1351,21 @@ export function VeterinaryPage() {
           )}
           <div className="field">
             <label>Fotografía del paciente (opcional)</label>
-            <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => setPetPhotoFile(e.target.files?.[0] ?? null)} />
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+              <input
+                id="pet-photo-upload"
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                style={{ display: 'none' }}
+                onChange={(e) => setPetPhotoFile(e.target.files?.[0] ?? null)}
+              />
+              <label htmlFor="pet-photo-upload" className="btn btn-secondary btn-sm" style={{ margin: 0, cursor: 'pointer' }}>
+                Seleccionar fotografía
+              </label>
+              <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                {petPhotoFile ? petPhotoFile.name : 'Ningún archivo seleccionado'}
+              </span>
+            </div>
           </div>
           <div className="field"><label>Alergias (separadas por coma)</label><input value={petAllergies} onChange={(e) => setPetAllergies(e.target.value)} /></div>
           <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={(modal === 'pet' && !petClientId) || submitting}>
@@ -1251,67 +1377,166 @@ export function VeterinaryPage() {
       <Modal open={modal === 'appointment'} title="Agendar Turno" onClose={() => setModal(null)}>
         <form onSubmit={handleCreateAppointment}>
           {error && <div className="alert-error">{error}</div>}
-          <div className="field">
-            <label>Buscar cliente por nombre, apellido o teléfono</label>
-            <input
-              type="search"
-              placeholder="Escribí para filtrar clientes..."
-              value={apptClientQuery}
-              onChange={(e) => setApptClientQuery(e.target.value)}
-            />
-          </div>
-          <div style={{ maxHeight: 150, overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 8, marginBottom: '0.9rem' }}>
-            {apptClientMatches.length === 0 ? (
-              <div style={{ padding: '0.6rem', fontSize: '0.84rem', color: 'var(--text-muted)' }}>Sin coincidencias</div>
-            ) : (
-              apptClientMatches.map((c) => {
-                const selected = apptClientId === c.id;
-                return (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => {
-                      setApptClientId(c.id);
-                      setApptPetId('');
-                    }}
-                    style={{
-                      width: '100%',
-                      textAlign: 'left',
-                      padding: '0.55rem 0.75rem',
-                      border: 'none',
-                      borderBottom: '1px solid var(--border)',
-                      background: selected ? 'var(--primary-soft)' : 'transparent',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                    }}
-                  >
-                    <strong>{c.fullName}</strong>
-                    <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>{c.phone}</span>
-                  </button>
-                );
-              })
-            )}
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+              {apptNewClientMode ? 'Registrar cliente y paciente nuevos' : 'Seleccionar cliente'}
+            </span>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => {
+                setError(null);
+                setApptNewClientMode((prev) => !prev);
+              }}
+            >
+              {apptNewClientMode ? 'Usar cliente existente' : '+ Nuevo cliente'}
+            </button>
           </div>
 
-          {apptClientId && (
-            <div className="field">
-              <label>Paciente ({clientMap.get(apptClientId)?.fullName})</label>
-              <select value={apptPetId} onChange={(e) => setApptPetId(e.target.value)}>
-                <option value="">Sin paciente específico</option>
-                {apptClientPets.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} ({SPECIES_LABEL[p.species]})
-                  </option>
-                ))}
-              </select>
+          {!apptNewClientMode ? (
+            <>
+              <div className="field">
+                <label>Buscar cliente por nombre, apellido o teléfono</label>
+                <input
+                  type="search"
+                  placeholder="Escribí para filtrar clientes..."
+                  value={apptClientQuery}
+                  onChange={(e) => setApptClientQuery(e.target.value)}
+                />
+              </div>
+              <div style={{ maxHeight: 150, overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 8, marginBottom: '0.9rem' }}>
+                {apptClientMatches.length === 0 ? (
+                  <div style={{ padding: '0.6rem', fontSize: '0.84rem', color: 'var(--text-muted)' }}>Sin coincidencias</div>
+                ) : (
+                  apptClientMatches.map((c) => {
+                    const selected = apptClientId === c.id;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => {
+                          setApptClientId(c.id);
+                          setApptPetId('');
+                        }}
+                        style={{
+                          width: '100%',
+                          textAlign: 'left',
+                          padding: '0.55rem 0.75rem',
+                          border: 'none',
+                          borderBottom: '1px solid var(--border)',
+                          background: selected ? 'var(--primary-soft)' : 'transparent',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                        }}
+                      >
+                        <strong>{c.fullName}</strong>
+                        <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>{c.phone}</span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+
+              {apptClientId && (
+                <div className="field">
+                  <label>Paciente ({clientMap.get(apptClientId)?.fullName})</label>
+                  <select value={apptPetId} onChange={(e) => setApptPetId(e.target.value)}>
+                    <option value="">Sin paciente específico</option>
+                    {apptClientPets.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({SPECIES_LABEL[p.species]})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </>
+          ) : (
+            <div style={{ display: 'grid', gap: '0.25rem', marginBottom: '0.75rem', padding: '0.75rem', background: 'var(--surface-subtle)', borderRadius: 10 }}>
+              <div style={{ fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: 4 }}>
+                Datos del Cliente
+              </div>
+              <div className="field"><label>Nombre completo</label><input value={clientName} onChange={(e) => setClientName(e.target.value)} minLength={2} required /></div>
+              <div className="grid-2">
+                <div className="field"><label>Teléfono</label><input value={clientPhone} onChange={(e) => setClientPhone(e.target.value)} minLength={4} required /></div>
+                <div className="field"><label>Documento (opcional)</label><input value={clientDoc} onChange={(e) => setClientDoc(e.target.value)} /></div>
+              </div>
+
+              <div style={{ fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)', margin: '0.35rem 0' }}>
+                Datos del Paciente
+              </div>
+              <div className="field"><label>Nombre del paciente</label><input value={petName} onChange={(e) => setPetName(e.target.value)} required /></div>
+              <div className="grid-2">
+                <div className="field">
+                  <label>Especie</label>
+                  <select value={petSpecies} onChange={(e) => setPetSpecies(e.target.value as PetSpecies)}>
+                    <option value="DOG">Perro</option><option value="CAT">Gato</option><option value="OTHER">Otro</option>
+                  </select>
+                </div>
+                <div className="field"><label>Raza</label><input value={petBreed} onChange={(e) => setPetBreed(e.target.value)} placeholder="Ej. Labrador" /></div>
+              </div>
+              <div className="grid-2">
+                <div className="field">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                    <label style={{ margin: 0 }}>Edad</label>
+                    <div className="segmented">
+                      <button
+                        type="button"
+                        className={`segmented-btn ${petAgeUnit === 'months' ? 'active' : ''}`}
+                        style={{ padding: '0.2rem 0.5rem', fontSize: '0.72rem' }}
+                        onClick={() => setPetAgeUnit('months')}
+                      >
+                        Meses
+                      </button>
+                      <button
+                        type="button"
+                        className={`segmented-btn ${petAgeUnit === 'years' ? 'active' : ''}`}
+                        style={{ padding: '0.2rem 0.5rem', fontSize: '0.72rem' }}
+                        onClick={() => setPetAgeUnit('years')}
+                      >
+                        Años
+                      </button>
+                    </div>
+                  </div>
+                  <input
+                    type="number"
+                    min="0"
+                    max={petAgeUnit === 'years' ? '40' : '480'}
+                    step={petAgeUnit === 'years' ? '0.5' : '1'}
+                    value={petAgeMonths}
+                    onChange={(e) => setPetAgeMonths(e.target.value)}
+                    placeholder={petAgeUnit === 'years' ? 'Ej. 2' : 'Ej. 24'}
+                  />
+                </div>
+                <div className="field"><label>Peso (kg)</label><input type="number" step="0.1" min="0.1" max="300" value={petWeightKg} onChange={(e) => setPetWeightKg(e.target.value)} placeholder="Ej. 12.5" /></div>
+              </div>
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label>Fotografía (opcional)</label>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+                  <input
+                    id="appt-pet-photo-upload"
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    style={{ display: 'none' }}
+                    onChange={(e) => setPetPhotoFile(e.target.files?.[0] ?? null)}
+                  />
+                  <label htmlFor="appt-pet-photo-upload" className="btn btn-secondary btn-sm" style={{ margin: 0, cursor: 'pointer' }}>
+                    Seleccionar fotografía
+                  </label>
+                  <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                    {petPhotoFile ? petPhotoFile.name : 'Ningún archivo seleccionado'}
+                  </span>
+                </div>
+              </div>
             </div>
           )}
 
           <div className="field"><label>Fecha y hora</label><input type="datetime-local" value={apptDate} onChange={(e) => setApptDate(e.target.value)} required /></div>
           <div className="field"><label>Motivo</label><input value={apptReason} onChange={(e) => setApptReason(e.target.value)} minLength={2} required /></div>
-          <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={!apptClientId || submitting}>
-            {submitting ? 'Guardando...' : 'Confirmar Turno'}
+          <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={(!apptNewClientMode && !apptClientId) || submitting}>
+            {submitting ? 'Guardando...' : apptNewClientMode ? 'Crear Cliente, Paciente y Turno' : 'Confirmar Turno'}
           </button>
         </form>
       </Modal>
@@ -1390,7 +1615,21 @@ export function VeterinaryPage() {
           {error && <div className="alert-error">{error}</div>}
           <div className="field">
             <label>Archivo (JPEG, PNG, WEBP o PDF — máx 10 MB)</label>
-            <input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={(e) => setAttachFile(e.target.files?.[0] ?? null)} required />
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+              <input
+                id="clinical-attachment-upload"
+                type="file"
+                accept="image/jpeg,image/png,image/webp,application/pdf"
+                style={{ display: 'none' }}
+                onChange={(e) => setAttachFile(e.target.files?.[0] ?? null)}
+              />
+              <label htmlFor="clinical-attachment-upload" className="btn btn-secondary btn-sm" style={{ margin: 0, cursor: 'pointer' }}>
+                Seleccionar archivo
+              </label>
+              <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                {attachFile ? attachFile.name : 'Ningún archivo seleccionado'}
+              </span>
+            </div>
           </div>
           <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={!attachFile || submitting}>
             {submitting ? 'Subiendo...' : 'Subir Adjunto'}
