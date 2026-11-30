@@ -135,6 +135,7 @@ export function CalendarGrid({
           const count = countsByDate[isoDate] ?? 0;
           const activeCount = activeCountsByDate?.[isoDate] ?? count;
           const unavailable = isDayUnavailable(isoDate, activeCount);
+          const partiallyBooked = !unavailable && activeCount > 0;
           const isSelected = selectedDay === isoDate;
           const isToday = todayIso === isoDate;
 
@@ -145,7 +146,9 @@ export function CalendarGrid({
               title={
                 unavailable
                   ? `${isoDate} — No disponible (${count > 0 ? `${count} turnos` : 'cerrado o pasado'})`
-                  : `${isoDate} — Disponible (${Math.max(0, CLINIC_TIME_SLOTS.length - activeCount)} horarios libres)`
+                  : partiallyBooked
+                    ? `${isoDate} — Con turnos (${Math.max(0, CLINIC_TIME_SLOTS.length - activeCount)} horarios libres)`
+                    : `${isoDate} — Disponible (${CLINIC_TIME_SLOTS.length} horarios libres)`
               }
               onClick={() => onSelectDay(isSelected ? null : isoDate)}
               style={{
@@ -157,13 +160,15 @@ export function CalendarGrid({
                     ? '1.5px solid var(--primary)'
                     : unavailable
                       ? '1px solid #fecdd3'
-                      : '1px solid #a7f3d0',
+                      : partiallyBooked
+                        ? '1px solid #fde047'
+                        : '1px solid #a7f3d0',
                 background: isSelected
                   ? 'var(--primary-soft)'
                   : unavailable
                     ? '#fff1f2'
-                    : count > 0
-                      ? '#f0f9ff'
+                    : partiallyBooked
+                      ? '#fefce8'
                       : '#f0fdf4',
                 color: unavailable && !isSelected ? 'var(--text-muted)' : 'var(--text)',
                 display: 'flex',
@@ -198,10 +203,10 @@ export function CalendarGrid({
                       width: 7,
                       height: 7,
                       borderRadius: '50%',
-                      background: '#10b981',
+                      background: partiallyBooked ? '#eab308' : '#10b981',
                       display: 'inline-block',
                     }}
-                    aria-label="Disponible"
+                    aria-label={partiallyBooked ? 'Con turnos y horarios disponibles' : 'Disponible'}
                   />
                 )}
                 {count > 0 && (
@@ -211,7 +216,7 @@ export function CalendarGrid({
                       fontWeight: 700,
                       padding: '0 0.35rem',
                       borderRadius: 999,
-                      background: 'var(--primary)',
+                      background: partiallyBooked ? '#ca8a04' : 'var(--primary)',
                       color: '#fff',
                       lineHeight: 1.35,
                     }}
@@ -242,8 +247,8 @@ export function CalendarGrid({
           Día disponible
         </span>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-          <span style={{ fontSize: '0.68rem', fontWeight: 700, padding: '0 0.35rem', borderRadius: 999, background: 'var(--primary)', color: '#fff' }}>2</span>
-          Turnos agendados
+          <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#eab308', display: 'inline-block' }} />
+          Con turnos (horarios libres)
         </span>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
           <strong style={{ color: '#e11d48' }}>✕</strong>
