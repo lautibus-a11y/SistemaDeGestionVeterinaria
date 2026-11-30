@@ -48,7 +48,11 @@ interface ClinicalRecord {
     id: string;
     date: string;
     reason: string;
+    anamnesis?: string;
+    physicalExam?: string;
+    presumptiveDiagnosis?: string;
     definitiveDiagnosis?: string;
+    observations?: string;
     weightKg?: number;
   }[];
   treatments: {
@@ -155,7 +159,9 @@ export function VeterinaryPage() {
   // Clinical forms
   const [consultReason, setConsultReason] = useState('');
   const [consultWeight, setConsultWeight] = useState('');
+  const [consultAnamnesis, setConsultAnamnesis] = useState('');
   const [consultDiagnosis, setConsultDiagnosis] = useState('');
+  const [consultObservations, setConsultObservations] = useState('');
   const [treatName, setTreatName] = useState('');
   const [treatDosage, setTreatDosage] = useState('');
   const [treatFreq, setTreatFreq] = useState('');
@@ -275,13 +281,31 @@ export function VeterinaryPage() {
 
   const openModal = (m: typeof modal) => {
     setError(null);
-    if (m === 'appointment') {
-      setApptNewClientMode(false);
-    }
     if (m === 'pet') {
       setPetAgeUnit('months');
     }
     setModal(m);
+  };
+
+  const openAppointmentModal = (newClientMode: boolean, prefillClientId = '', prefillPetId = '') => {
+    setError(null);
+    setApptNewClientMode(newClientMode);
+    setApptClientQuery('');
+    setApptClientId(prefillClientId);
+    setApptPetId(prefillPetId);
+    setApptReason('');
+    if (newClientMode) {
+      setClientName('');
+      setClientPhone('');
+      setClientDoc('');
+      setPetName('');
+      setPetBreed('');
+      setPetAgeMonths('');
+      setPetAgeUnit('months');
+      setPetWeightKg('');
+      setPetPhotoFile(null);
+    }
+    setModal('appointment');
   };
 
   const toEstimatedAgeMonths = (rawValue: string, unit: 'months' | 'years'): number | undefined => {
@@ -431,12 +455,16 @@ export function VeterinaryPage() {
             clientId: selectedPet.pet.clientIds[0],
             reason: consultReason,
             weightKg: consultWeight ? Number(consultWeight) : undefined,
+            anamnesis: consultAnamnesis || undefined,
             definitiveDiagnosis: consultDiagnosis || undefined,
+            observations: consultObservations || undefined,
           }),
         });
         setConsultReason('');
         setConsultWeight('');
+        setConsultAnamnesis('');
         setConsultDiagnosis('');
+        setConsultObservations('');
         setModal(null);
         await Promise.all([loadBase(), openClinicalRecord(selectedPet.pet.id)]);
       } catch (err) {
@@ -738,7 +766,9 @@ export function VeterinaryPage() {
             body: JSON.stringify({
               reason: consultReason,
               weightKg: consultWeight ? Number(consultWeight) : undefined,
+              anamnesis: consultAnamnesis || undefined,
               definitiveDiagnosis: consultDiagnosis || undefined,
+              observations: consultObservations || undefined,
             }),
           }
         );
@@ -758,10 +788,8 @@ export function VeterinaryPage() {
         subtitle="Gestión de clientes, pacientes, historias clínicas y calendario de turnos"
         actions={
           <>
-            <button type="button" className="btn btn-secondary" onClick={() => {
-              setClientName(''); setClientPhone(''); setClientDoc(''); openModal('client');
-            }}>
-              <IconPlus size={16} /> <span>Cliente</span>
+            <button type="button" className="btn btn-secondary" onClick={() => openAppointmentModal(true)}>
+              <IconPlus size={16} /> <span>Nuevo Cliente</span>
             </button>
             <button type="button" className="btn btn-secondary" onClick={() => {
               setPetName(''); setPetBreed(''); setPetAgeMonths(''); setPetWeightKg(''); setPetPhotoFile(null); setPetAllergies('');
@@ -769,12 +797,7 @@ export function VeterinaryPage() {
             }}>
               <IconPlus size={16} /> <span>Mascota</span>
             </button>
-            <button type="button" className="btn btn-primary" onClick={() => {
-              setApptClientQuery('');
-              setApptClientId('');
-              setApptPetId('');
-              openModal('appointment');
-            }}>
+            <button type="button" className="btn btn-primary" onClick={() => openAppointmentModal(false)}>
               <IconCalendar size={16} /> <span>Nuevo Turno</span>
             </button>
           </>
@@ -1107,7 +1130,17 @@ export function VeterinaryPage() {
                     });
                   }}
                 >
-                  Cobrar Consulta
+                  Cobrarle
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    const ownerId = selectedPet.pet.clientIds[0] ?? '';
+                    openAppointmentModal(false, ownerId, selectedPet.pet.id);
+                  }}
+                >
+                  <IconCalendar size={14} /> <span>Agendar Turno</span>
                 </button>
                 <button
                   type="button"
@@ -1155,30 +1188,67 @@ export function VeterinaryPage() {
 
             {clinicalTab === 'consultations' && (
               <div>
-                <button type="button" className="btn btn-primary btn-sm" style={{ marginBottom: '0.75rem' }} onClick={() => openModal('consultation')}>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  style={{ marginBottom: '0.75rem' }}
+                  onClick={() => {
+                    setConsultReason('');
+                    setConsultWeight('');
+                    setConsultAnamnesis('');
+                    setConsultDiagnosis('');
+                    setConsultObservations('');
+                    openModal('consultation');
+                  }}
+                >
                   <IconPlus size={14} /> <span>Nueva Consulta</span>
                 </button>
-                {selectedPet.consultations.map((c) => (
-                  <div key={c.id} className="card" style={{ marginBottom: '0.5rem', background: 'var(--surface-subtle)', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.5rem' }}>
-                    <div>
-                      <strong>{c.reason}</strong> <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>({c.date.slice(0, 10)})</span>
-                      {c.definitiveDiagnosis && <div style={{ fontSize: '0.85rem' }}>Dx: {c.definitiveDiagnosis}</div>}
+                {selectedPet.consultations.length === 0 ? (
+                  <div style={{ fontSize: '0.86rem', color: 'var(--text-muted)' }}>No hay consultas registradas para este paciente.</div>
+                ) : (
+                  selectedPet.consultations.map((c) => (
+                    <div key={c.id} className="card" style={{ marginBottom: '0.5rem', background: 'var(--surface-subtle)', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.75rem' }}>
+                      <div style={{ display: 'grid', gap: '0.25rem', minWidth: 0 }}>
+                        <div>
+                          <strong>{c.reason}</strong>{' '}
+                          <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                            ({c.date.slice(0, 10)}{c.weightKg !== undefined ? ` · ${c.weightKg} kg` : ''})
+                          </span>
+                        </div>
+                        {c.anamnesis && (
+                          <div style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
+                            <strong>Descripción / Qué ocurrió:</strong> {c.anamnesis}
+                          </div>
+                        )}
+                        {(c.definitiveDiagnosis || c.presumptiveDiagnosis) && (
+                          <div style={{ fontSize: '0.84rem' }}>
+                            <strong>Diagnóstico:</strong> {c.definitiveDiagnosis ?? c.presumptiveDiagnosis}
+                          </div>
+                        )}
+                        {c.observations && (
+                          <div style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
+                            <strong>Observaciones:</strong> {c.observations}
+                          </div>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => {
+                          setEditingConsultId(c.id);
+                          setConsultReason(c.reason);
+                          setConsultWeight(c.weightKg !== undefined ? String(c.weightKg) : '');
+                          setConsultAnamnesis(c.anamnesis ?? '');
+                          setConsultDiagnosis(c.definitiveDiagnosis ?? '');
+                          setConsultObservations(c.observations ?? '');
+                          openModal('editConsultation');
+                        }}
+                      >
+                        Editar / Completar
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => {
-                        setEditingConsultId(c.id);
-                        setConsultReason(c.reason);
-                        setConsultWeight(c.weightKg !== undefined ? String(c.weightKg) : '');
-                        setConsultDiagnosis(c.definitiveDiagnosis ?? '');
-                        openModal('editConsultation');
-                      }}
-                    >
-                      Completar
-                    </button>
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
             )}
 
@@ -1546,7 +1616,9 @@ export function VeterinaryPage() {
           {error && <div className="alert-error">{error}</div>}
           <div className="field"><label>Motivo</label><input value={consultReason} onChange={(e) => setConsultReason(e.target.value)} minLength={2} required /></div>
           <div className="field"><label>Peso (kg)</label><input type="number" step="0.1" value={consultWeight} onChange={(e) => setConsultWeight(e.target.value)} /></div>
+          <div className="field"><label>Descripción / Qué ocurrió</label><textarea value={consultAnamnesis} onChange={(e) => setConsultAnamnesis(e.target.value)} placeholder="Síntomas, evolución, detalles de la atención..." /></div>
           <div className="field"><label>Diagnóstico</label><textarea value={consultDiagnosis} onChange={(e) => setConsultDiagnosis(e.target.value)} /></div>
+          <div className="field"><label>Observaciones</label><textarea value={consultObservations} onChange={(e) => setConsultObservations(e.target.value)} placeholder="Indicaciones adicionales..." /></div>
           <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={submitting}>
             {submitting ? 'Guardando...' : 'Guardar Consulta'}
           </button>

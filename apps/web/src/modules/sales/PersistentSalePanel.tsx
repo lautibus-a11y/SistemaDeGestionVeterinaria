@@ -312,7 +312,7 @@ export function PersistentSalePanel() {
       )}
 
       {mode === 'open' && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Registrar Venta">
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Registrar Venta" style={{ zIndex: 1200 }}>
           <div className="modal-panel" style={{ maxWidth: 580 }}>
             <div className="modal-header">
               <h2 className="modal-title">Registrar Venta</h2>
@@ -559,7 +559,7 @@ export function PersistentSalePanel() {
       )}
 
       {completedReceipt && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Boleta generada">
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Boleta generada" style={{ zIndex: 1200 }}>
           <div className="modal-panel">
             <div className="modal-header">
               <h2 className="modal-title">Boleta {completedReceipt.receiptNumber}</h2>

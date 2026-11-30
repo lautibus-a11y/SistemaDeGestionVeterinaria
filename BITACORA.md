@@ -1,5 +1,27 @@
 # Bitácora de Cambios Seguros
 
+## Cambio 2026-11-30 (11): Nuevo Cliente en barra principal, botón Cobrarle sobre Historia Clínica y gestión integral desde Ver Historia
+
+### Alcance e Impacto
+- `apps/web/src/modules/sales/PersistentSalePanel.tsx`: `zIndex: 1200` explícito en la modal de **Registrar Venta** y **Boleta generada** para que siempre se muestren por encima de otras modales abiertas (como **Ver Historia**).
+- `apps/web/src/modules/veterinary/VeterinaryPage.tsx`:
+  - Botón **+ Nuevo Cliente** en la barra superior de Clínica y Calendario abriendo directamente el flujo unificado (Cliente + Paciente + Turno).
+  - Botón renombrado a **Cobrarle** dentro de **Ver Historia**, abriendo la modal de venta pre-cargada por encima de la ficha.
+  - Botón **Agendar Turno** dentro de **Ver Historia** con cliente y paciente preseleccionados para programar próximas fechas.
+  - Visualización y edición completa del historial de consultas (`anamnesis` / descripción de qué ocurrió, diagnóstico y observaciones).
+
+### Análisis de riesgos y mitigaciones
+
+| Riesgo identificado | Probabilidad | Impacto | Nivel | Mitigación |
+|---|---:|---:|---|---|
+| Superposición de modal de ventas con modal de Historia Clínica | 2 | 3 | 6 - Moderado | `zIndex: 1200` aplicado en `PersistentSalePanel` |
+| Pérdida de compatibilidad con consultas antiguas sin `anamnesis`/`observations` | 1 | 2 | 2 - Bajo | Campos opcionales renderizados condicionalmente |
+
+**Riesgo residual:** Muy bajo.
+**Plan de recuperación:** Revertir el commit vía Git; sin cambios en backend ni en datos persistidos en R2.
+
+---
+
 ## Cambio 2026-11-30 (10): Mejoras UX en Pacientes, Turnos y Ficha Clínica
 
 ### Alcance e Impacto
